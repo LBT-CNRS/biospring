@@ -522,6 +522,11 @@ class SpringNetwork
     /// scale14.enable is unset. Called from setup(), and again whenever the
     /// bonded topology is rewritten (PeptideBond).
     void rebuildOneFourPairs();
+    /// How many of the perceived 1-4 pairs carry a spring, as of the last
+    /// rebuildOneFourPairs(). Zero is what a bond-and-angle mesh gives; any
+    /// other number means the mesh is welding pairs AMBER leaves free, which
+    /// deletes them from the non-bonded terms instead of halving them.
+    size_t getNumberOfSprungOneFourPairs() const { return _nsprungonefour; }
     // Per-family runtime toggles for the torsions that -dihedral* already
     // decided, at build time, to apply. All eight default to enabled (see
     // defaultConfiguration()): an opt-OUT knob for isolating one family's
@@ -782,6 +787,9 @@ class SpringNetwork
   private:
 
     bool _dihedralAxesBound = false;
+    /// Perceived 1-4 pairs that carry a spring; see
+    /// getNumberOfSprungOneFourPairs().
+    size_t _nsprungonefour = 0;
 
   public:
 

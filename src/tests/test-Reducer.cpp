@@ -479,7 +479,11 @@ TEST_F(TestTerminalRules, a_free_amino_acid_takes_the_n_terminal_set_and_loses_i
         for (const std::string & atom : {"N", "H1", "H2", "H3", "CA", "CB", "C", "O", "OXT"})
         {
             char line[82];
-            std::snprintf(line, sizeof(line), "ATOM  %5d %-4s ALA A%4d    %8.3f%8.3f%8.3f", ++serial, atom.c_str(), 1,
+            // serial is incremented FIRST: reading it again in the same
+            // argument list would be unsequenced, and the x coordinate would
+            // then depend on the order the compiler happens to choose.
+            serial++;
+            std::snprintf(line, sizeof(line), "ATOM  %5d %-4s ALA A%4d    %8.3f%8.3f%8.3f", serial, atom.c_str(), 1,
                           1.0 * serial, 0.0, 0.0);
             out << line << "\n";
         }
