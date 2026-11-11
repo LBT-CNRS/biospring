@@ -11,10 +11,15 @@
 #base clique creates 105 springs where AMBER has 16 bonds and 24 valence
 #angles. Measured on 075's hairpin, the 65 surplus springs per base -- 735 of
 #the network's 1909 -- cost:
-#  - the exocyclic amine's rotation: a full-turn barrier of 2838 kJ/mol against
-#    AMBER's own 77, i.e. 36.6x, with its minimum displaced by 165 deg. That is
-#    the whole of the "amine hydrogens 90 deg out of their base plane" defect:
-#    the right table is there and the mesh outvotes it.
+#  - the exocyclic amine's rotation: a full-turn barrier of 2726 to 2881 kJ/mol
+#    over the hairpin's three guanines against AMBER's own 76.5 to 78.8, i.e.
+#    35 to 37x. That is the whole of the "amine hydrogens 90 deg out of their
+#    base plane" defect: the right table is there and the mesh outvotes it.
+#    The MINIMUM is not displaced -- re-measured 2026-11-11 in 5 deg steps on
+#    each guanine, it sits within 10 deg of the input in BOTH meshes (modulo
+#    the 180 deg swap of two equivalent hydrogens). An earlier version of this
+#    comment said "displaced by 165 deg", which was wrong: the clique misprices
+#    the turn, it does not move where the amine wants to sit.
 #  - global deformability: for the deformations AMBER prices under 1000 kJ/mol
 #    the clique asks 1.7 to 4.1 times AMBER's energy, the split base 0.74 to
 #    0.89 (0.25 A RMSD, rest lengths re-zeroed, bonded terms only).
