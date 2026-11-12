@@ -3026,6 +3026,21 @@ void SpringNetworkOpenCL::_reuploadTopology()
 
 void SpringNetworkOpenCL::_reuploadSprings()
 	{
+	// RELEASED BEFORE THEIR HOST MEMORY GOES. Every buffer below was created
+	// CL_MEM_USE_HOST_PTR over a host array that the three compute* calls are
+	// about to delete[] and reallocate, so dropping the last reference here --
+	// while the memory is still valid -- rather than by assigning over it after
+	// the free keeps the runtime from ever seeing a dangling host pointer.
+	// This is hygiene, not the fix for the abort that was being chased when it
+	// was written: that one was a double free of the 1-4 arrays in
+	// computeParticleToSpringIndexes, and the comment there says so.
+	_inSpringBuffer = cl::Buffer();
+	_inSpringIndexesBuffer = cl::Buffer();
+	_inSpringSpanBuffer = cl::Buffer();
+	_inOneFourBuffer = cl::Buffer();
+	_inOneFourIndexesBuffer = cl::Buffer();
+	_inOneFourSpanBuffer = cl::Buffer();
+
 	computeOpenCLSprings();
 	computeParticleToSpringIndexes();
 	// The bonded topology may have changed, so the 1-4 set with it.
@@ -3043,6 +3058,35 @@ void SpringNetworkOpenCL::_reuploadSprings()
 	_inSpringSpanBuffer = cl::Buffer(_context, CL_MEM_READ_ONLY | CL_MEM_USE_HOST_PTR,
 	                                 sizeof(unsigned) * _nbparticlesocl, _particlespringspan, &_err);
 	checkErr("Buffer(spring span, reuploaded)");
+
+	// AND THE 1-4 BUFFERS, which computeOneFourCSR has just invalidated.
+	//
+	// It begins by `delete[]`-ing _onefourids, _onefouroffsets and _onefourspan
+	// and allocating new ones, and the three buffers above them were created
+	// CL_MEM_USE_HOST_PTR over the OLD arrays. Leaving them is a use-after-free:
+	// the next step's kernels read memory that has been returned to the
+	// allocator. Recreating only the spring buffers here was the defect, and it
+	// needed all three of OpenCL, scale14 and a topology rewrite at runtime to
+	// show -- so it survived every example until a peptide bond formed on a
+	// --opencl run with scale14 on, which killed the server one step after
+	// "Peptide bond formed at step 31774".
+	//
+	// The guard mirrors the one at setup: with no 1-4 pairs the kernels get a
+	// null buffer and biospring_scale14_factor returns 1.0f without reading it.
+	// setArg runs once per step inside idleRun(), so recreating the buffer is
+	// enough -- the next step passes the new handle.
+	if (_nbonefourocl > 0)
+		{
+		_inOneFourBuffer = cl::Buffer(_context, CL_MEM_READ_ONLY | CL_MEM_USE_HOST_PTR,
+		                              sizeof(unsigned) * _nbonefourocl, _onefourids, &_err);
+		checkErr("Buffer(1-4 ids, reuploaded)");
+		_inOneFourIndexesBuffer = cl::Buffer(_context, CL_MEM_READ_ONLY | CL_MEM_USE_HOST_PTR,
+		                                     sizeof(int) * (_nbparticlesocl + 1), _onefouroffsets, &_err);
+		checkErr("Buffer(1-4 offsets, reuploaded)");
+		_inOneFourSpanBuffer = cl::Buffer(_context, CL_MEM_READ_ONLY | CL_MEM_USE_HOST_PTR,
+		                                  sizeof(unsigned) * _nbparticlesocl, _onefourspan, &_err);
+		checkErr("Buffer(1-4 span, reuploaded)");
+		}
 	}
 
 void SpringNetworkOpenCL::_readPositionsBack()
@@ -3402,10 +3446,15 @@ void SpringNetworkOpenCL::computeParticleToSpringIndexes()
     // whose successor had no springs got an end index of -1 and contributed
     // nothing, and the last particle fell back to the PARTICLE count used as
     // a SPRING index. Offsets remove both cases rather than guarding them.
+    // ONLY THIS FUNCTION'S OWN TWO ARRAYS. It used to delete[] _onefourids,
+    // _onefouroffsets and _onefourspan as well -- which it does not own and
+    // never reallocates -- and left them dangling, so computeOneFourCSR, which
+    // runs right after and DOES own them, freed them a second time. At setup
+    // that is harmless because the three are still null from the constructor;
+    // on any LATER call it is a double free, and libmalloc aborts the process
+    // with no message at all. The later call is exactly a bonded-topology
+    // rewrite at runtime, i.e. a peptide bond forming on an --opencl run.
     delete[] _particletospringindexes;
-    delete[] _onefourids;
-    delete[] _onefouroffsets;
-    delete[] _onefourspan;
     delete[] _particlespringspan;
     _particletospringindexes = new int[_nbparticlesocl + 1];
     _particlespringspan = new unsigned[_nbparticlesocl];
