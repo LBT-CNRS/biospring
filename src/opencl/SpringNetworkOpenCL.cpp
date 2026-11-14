@@ -821,7 +821,27 @@ void SpringNetworkOpenCL::idleRun()
         checkErr("enqueueNDRangeKernel(torsion)");
         _bondeddoneevent = _event;
         _bondedpending = true;
-	_pendingevents.emplace_back(_event, &torsiontime);
+        _pendingevents.emplace_back(_event, &torsiontime);
+
+        // AND SUBMITTED, exactly as the springs are above. The enqueue just
+        // overwrote _bondeddoneevent with the torsion's event, and the join
+        // below makes _queue wait on it -- but the spec lets a queue wait on
+        // another queue's event only once the command behind it has been
+        // SUBMITTED, and enqueueing is not submitting. Without this, the
+        // torsion sat in the host's buffer until the next step's flush and
+        // _queue waited on an event the runtime was free to call undefined.
+        //
+        // MEASURED, so that nobody chases it twice: on this Apple device it
+        // changed nothing. 400 steps of the all-atom 70S, every energy at
+        // every step, with and without the flush: the two differ in the last
+        // printed digit of the steric and electrostatic terms -- and the SAME
+        // binary run twice differs by exactly as much (327 of 400 samples
+        // against 328 of 400), because the pair kernels accumulate in a
+        // non-deterministic order. The driver evidently submits on enqueue.
+        // This is correctness against the spec, not a fix for anything
+        // observable here, and flush() costs no synchronisation: it submits
+        // without blocking the host.
+        _queuebonded.flush();
         }
 
     // Steric, over its own cell list. Before Coulomb only because that is the
