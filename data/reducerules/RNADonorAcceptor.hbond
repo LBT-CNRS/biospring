@@ -20,27 +20,44 @@
 #The classification is not invented here: it follows HBPLUS (McDonald &
 #Thornton) and Reduce/Probe, and the files it replaces carried it unchanged.
 #
-#A ROTATING GROUP gets a CONE, written '*:ANGLE' in the last column. A hydroxyl,
-#a thiol and an ammonium have no plane: their hydrogen turns about the single
-#heavy bond, so the direction is not a vector but a cone, and the ANGLE is
-#AMBER's own X-O-H or X-N-H complemented to 180 -- 71.5 degrees from
-#CT-OH-HO = 108.5 (k = 460 kJ.mol-1.rad-2), 67.0 from CA-OH-HO = 113.0, 70.5
-#from CT-N3-H = 109.5, 84.0 from CT-SH-HS = 96.0.
+#THE 2'-OH DELIBERATELY HAS NO CONE, and the reason is measured.
 #
-#It serves BOTH roles of such a site, and that is not an approximation: on an
-#sp3 oxygen carrying one carbon and one hydrogen, the hydrogen AND the two lone
-#pairs all sit at about the same tetrahedral angle from the C->O axis, differing
-#only in azimuth -- which is exactly what a cone describes and what a single
-#on-axis direction got wrong for the donor and the acceptor at once.
+#A rotating group -- a hydroxyl, a thiol, an ammonium -- can be declared '*:ANGLE'
+#so that its direction sweeps the CONE at ANGLE about its single heavy bond
+#instead of lying ON that bond, where no hydrogen can be. The protein table uses
+#it on five side chains. It was tried here on the 2'-OH, with AMBER's own
+#CT-OH-HO = 108.5 degrees complemented to 180, and it is NOT kept. The ceiling it
+#lifts is real: an on-axis direction caps a perfectly aimed hydroxyl donation at
+#cos^2(71.5) = 0.100, and 075's GNRA bond G 2'-OH -> A N7 -- reported in 86 % of
+#GNRA structures -- scored 0.060 for -0.90 kJ.mol-1 of a 16.7 kJ.mol-1 well,
+#while the reverse role A N6 -> G 2'-OH scored 0.655 and -8.27 because THAT
+#geometry runs along the axis. With the cone that bond reached -8.66 in 50 of 50
+#samples, which is the repair working.
 #
-#WHAT IT FIXES, measured. Without it the direction was placed ON the axis, where
-#no hydrogen can be, so the best weight a perfectly aimed hydroxyl donation could
-#score was cos^2(71.5) = 0.100. On 075's GNRA tetraloop the G 2'-OH -> A N7 bond
-#-- reported in 86 % of GNRA structures -- scored 0.060 and carried
-#-0.90 kJ.mol-1 of a 16.7 kJ.mol-1 well, while the same two residues bonded the
-#other way round, A N6 -> G 2'-OH, scored 0.655 and -8.27 kJ.mol-1 because that
-#geometry runs along the axis. Donor and acceptor came out swapped, held in 100 %
-#of 50 samples.
+#What refuses it is everything else the cone then does. Measured on 075's own
+#starting coordinates against its own HYDROGENS, which the topology carries:
+#
+#  - the direction barely improves: median error against the real O2'-H
+#    70.8 -> 59.5 degrees, where the same change on a protein gives 72.5 -> 21.9;
+#  - the energy error only changes SIGN: +3.32 kJ.mol-1 per bond too weak becomes
+#    -2.98 too strong, against the weight the real hydrogen's own direction gives;
+#  - justesse FALLS, 50.0 % to 40.0 % against a reference built with the
+#    hydrogens (H...A < 2.5 A, D-H...A > 120 degrees);
+#  - and of the -59.5 kJ.mol-1 it adds, -26.78 lands on two bonds whose hydrogen
+#    really does point there and -32.74 on EIGHT 2'-OH ... O4'(i+1) contacts whose
+#    hydrogen, in this structure, points elsewhere (H...A 3.2 to 4.7 A, angles 51
+#    to 128 degrees).
+#
+#The literature says the same: Auffinger and Westhof (JMB 274:54, 1997) give the
+#2'-OH three orientation domains -- toward O3', toward its own O4', and toward the
+#base -- and in an A-form helix it favours the BASE domain, with NMR 3J couplings
+#excluding significant occupation of the O4' domain.
+#
+#So the cone is right about WHERE a hydrogen can be and wrong in assuming the
+#rotor is already turned towards us. A 2'-OH in water is exactly the case where it
+#is not: it has ONE hydrogen, three domains to choose from, and nothing in this
+#model competes with the backbone for it -- there is no water here. The cone
+#belongs on this line the day that competition exists, and not before.
 
 A    rOP1   0 2 rP
 RA   rOP1   0 2 rP
@@ -58,8 +75,8 @@ A    aN1    0 1 aC2   aC6
 RA   aN1    0 1 aC2   aC6
 A    aN3    0 1 aC2   aC4
 RA   aN3    0 1 aC2   aC4
-A    rO2    1 2 rC2   *:71.5
-RA   rO2    1 2 rC2   *:71.5
+A    rO2    1 2 rC2
+RA   rO2    1 2 rC2
 A    rO3    0 2 rC3   +P
 RA   rO3    0 2 rC3   +P
 C    rOP1   0 2 rP
@@ -76,8 +93,8 @@ C    cN3    0 1 cC2   cC4
 RC   cN3    0 1 cC2   cC4
 C    cO2    0 2 cC2   ~cN3
 RC   cO2    0 2 cC2
-C    rO2    1 2 rC2   *:71.5
-RC   rO2    1 2 rC2   *:71.5
+C    rO2    1 2 rC2
+RC   rO2    1 2 rC2
 C    rO3    0 2 rC3   +P
 RC   rO3    0 2 rC3   +P
 G    rOP1   0 2 rP
@@ -98,8 +115,8 @@ G    gN2    2 0 gC2   ~gN1
 RG   gN2    2 0 gC2
 G    gN3    0 1 gC2   gC4
 RG   gN3    0 1 gC2   gC4
-G    rO2    1 2 rC2   *:71.5
-RG   rO2    1 2 rC2   *:71.5
+G    rO2    1 2 rC2
+RG   rO2    1 2 rC2
 G    rO3    0 2 rC3   +P
 RG   rO3    0 2 rC3   +P
 U    rOP1   0 2 rP
@@ -116,7 +133,7 @@ U    uN3    1 0 uC2   uC4
 RU   uN3    1 0 uC2   uC4
 U    uO2    0 2 uC2
 RU   uO2    0 2 uC2
-U    rO2    1 2 rC2   *:71.5
-RU   rO2    1 2 rC2   *:71.5
+U    rO2    1 2 rC2
+RU   rO2    1 2 rC2
 U    rO3    0 2 rC3   +P
 RU   rO3    0 2 rC3   +P
