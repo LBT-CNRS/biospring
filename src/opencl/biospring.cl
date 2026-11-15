@@ -1678,8 +1678,16 @@ __kernel void hbondConfirm(const __global int * nearest,
 // exactly zero at equilibrium; what it does is leave the attractive range to
 // whichever pair actually won each other's slot, so a particle cannot be
 // pulled by every candidate around it at once. It is a separate term from the
-// bonds above and the CPU reports the two added together -- on 072 it carries
-// -898.37 of the -1064.32, so leaving it out is not a detail.
+// bonds above and the CPU reports the two added together, so leaving it out is
+// not a detail: on 072's crystal structure it carries +53.00 kJ.mol-1 where the
+// bonds held sum to -546.89, for a reported -493.89.
+//
+// It used to carry -832.10 of a reported -1378.99 on that same structure -- the
+// full Morse energy of every pair under equilibrium, which is an ATTRACTION this
+// term applies no force for, since no force is applied past the equilibrium. Its
+// energy is now measured from that cut, which is the only constant that makes it
+// the potential of the force applied. See biospring_hbond_core_repulsion_energy;
+// the trajectory is unchanged to the bit, on both backends.
 //
 // Evaluated from BOTH ends like every other pairwise kernel here: one writer
 // per particle, no atomics, and each side takes half the pair energy so the
@@ -1745,7 +1753,9 @@ __kernel void hbondCoreRepulsion(const __global float4 * positions, __global flo
 		// when that side is static and will not. Same share-out as the three
 		// pairwise kernels, and the same one Particle::addHydrogenBondCoreRepulsion
 		// gets by skipping the lower-id side only for a DYNAMIC neighbour.
-		const float pair = hbondscale * biospring_hbond_energy(dist, welldepth, equilibrium, width);
+		// From the CUTOFF, not from infinity -- the same shift the host applies.
+		const float pair =
+		    hbondscale * biospring_hbond_core_repulsion_energy(dist, welldepth, equilibrium, width);
 		e += isdynamic[p] ? 0.5f * pair : pair;
 	)
 
