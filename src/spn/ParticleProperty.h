@@ -149,13 +149,48 @@ class ParticleProperty
     //                 attacks a carbonyl from one of its two FACES, and there are
     //                 exactly two such trajectories, so it is the same two-lobe
     //                 problem with a different angle and a different plane.
+    //   3  CONE       no plane at all: the direction sweeps the whole cone at ANGLE
+    //                 about the single bond, because the group ROTATES. A hydroxyl,
+    //                 a thiol, a lysine ammonium. Needs no second atom, and the
+    //                 .hbond table writes it '*:ANGLE'.
     //
-    // The cosine and sine are stored rather than the angle, because the direction is
-    // rebuilt once per candidate pair and a transcendental there would be paid
-    // millions of times a step.
+    // WHY THE CONE IS NOT A REFINEMENT BUT A FIX. The two forms above place the
+    // direction OFF the bond axis; mode 0 places it ON it. For a rotating group
+    // that is not an approximation to the right answer, it is the one direction
+    // the hydrogen can never have: AMBER's CT-OH-HO angle is 108.5 deg
+    // (k = 460 kJ.mol-1.rad-2), so an O-H sits 71.5 deg off the C->O axis, and
+    // the best weight a PERFECTLY aimed hydroxyl donation could score was
+    //
+    //     cos^2(71.5 deg) = 0.100
+    //
+    // Measured on 075's GNRA tetraloop, whose G 2'-OH -> A N7 bond is reported in
+    // 86 % of GNRA structures: that bond scored 0.060 -- its ceiling, times the
+    // acceptor's own weight -- and so carried -0.90 kJ.mol-1 of a 16.7 kJ.mol-1
+    // well, while the SAME two residues bonded the other way round, A N6 -> G 2'-OH,
+    // scored 0.655 and -8.27 kJ.mol-1 because that geometry happens to run along
+    // the axis. Donor and acceptor came out swapped, held 100 % of 50 samples.
+    //
+    // The angles are AMBER's own, each from the X-O-H or X-N-H it belongs to:
+    // 71.5 deg for an sp3 hydroxyl (CT-OH-HO 108.5), 67.0 for a phenol
+    // (CA-OH-HO 113.0), 70.5 for an ammonium (CT-N3-H 109.5), 84.0 for a thiol
+    // (CT-SH-HS 96.0).
+    //
+    // WHAT 'THE CONE' MEANS FOR THE WEIGHT. The azimuth is free, so the direction
+    // taken is the point of the cone nearest the partner, and the angle to the
+    // partner is then |theta - ANGLE| where theta is the angle to the axis:
+    //
+    //     cos t = cos(ANGLE) cos(theta) + sin(ANGLE) sin(theta)
+    //
+    // This is a zero-temperature rule -- the rotor is assumed to have already
+    // turned to its best position. It is exact in the energy wherever the
+    // azimuth is DEFINED, and where it is not (the partner on the axis, theta = 0)
+    // the energy is still exactly cos^2(ANGLE) while the force direction is not,
+    // which is the one place this form and a thermal average over the rotor
+    // disagree. See SpringNetwork::hydrogenBondSite for what that costs, measured.
     static const int HBOND_LOBES_NONE = 0;
     static const int HBOND_LOBES_IN_PLANE = 1;
     static const int HBOND_LOBES_OUT_OF_PLANE = 2;
+    static const int HBOND_LOBES_CONE = 3;
 
     // Which named set of Morse parameters this site belongs to, 1-based; 0 is
     // the force field's own. A PAIR uses the group's parameters only when both

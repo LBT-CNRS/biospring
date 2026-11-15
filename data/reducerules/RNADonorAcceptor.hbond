@@ -19,6 +19,28 @@
 #
 #The classification is not invented here: it follows HBPLUS (McDonald &
 #Thornton) and Reduce/Probe, and the files it replaces carried it unchanged.
+#
+#A ROTATING GROUP gets a CONE, written '*:ANGLE' in the last column. A hydroxyl,
+#a thiol and an ammonium have no plane: their hydrogen turns about the single
+#heavy bond, so the direction is not a vector but a cone, and the ANGLE is
+#AMBER's own X-O-H or X-N-H complemented to 180 -- 71.5 degrees from
+#CT-OH-HO = 108.5 (k = 460 kJ.mol-1.rad-2), 67.0 from CA-OH-HO = 113.0, 70.5
+#from CT-N3-H = 109.5, 84.0 from CT-SH-HS = 96.0.
+#
+#It serves BOTH roles of such a site, and that is not an approximation: on an
+#sp3 oxygen carrying one carbon and one hydrogen, the hydrogen AND the two lone
+#pairs all sit at about the same tetrahedral angle from the C->O axis, differing
+#only in azimuth -- which is exactly what a cone describes and what a single
+#on-axis direction got wrong for the donor and the acceptor at once.
+#
+#WHAT IT FIXES, measured. Without it the direction was placed ON the axis, where
+#no hydrogen can be, so the best weight a perfectly aimed hydroxyl donation could
+#score was cos^2(71.5) = 0.100. On 075's GNRA tetraloop the G 2'-OH -> A N7 bond
+#-- reported in 86 % of GNRA structures -- scored 0.060 and carried
+#-0.90 kJ.mol-1 of a 16.7 kJ.mol-1 well, while the same two residues bonded the
+#other way round, A N6 -> G 2'-OH, scored 0.655 and -8.27 kJ.mol-1 because that
+#geometry runs along the axis. Donor and acceptor came out swapped, held in 100 %
+#of 50 samples.
 
 A    rOP1   0 2 rP
 RA   rOP1   0 2 rP
@@ -36,8 +58,8 @@ A    aN1    0 1 aC2   aC6
 RA   aN1    0 1 aC2   aC6
 A    aN3    0 1 aC2   aC4
 RA   aN3    0 1 aC2   aC4
-A    rO2    1 2 rC2
-RA   rO2    1 2 rC2
+A    rO2    1 2 rC2   *:71.5
+RA   rO2    1 2 rC2   *:71.5
 A    rO3    0 2 rC3   +P
 RA   rO3    0 2 rC3   +P
 C    rOP1   0 2 rP
@@ -54,8 +76,8 @@ C    cN3    0 1 cC2   cC4
 RC   cN3    0 1 cC2   cC4
 C    cO2    0 2 cC2   ~cN3
 RC   cO2    0 2 cC2
-C    rO2    1 2 rC2
-RC   rO2    1 2 rC2
+C    rO2    1 2 rC2   *:71.5
+RC   rO2    1 2 rC2   *:71.5
 C    rO3    0 2 rC3   +P
 RC   rO3    0 2 rC3   +P
 G    rOP1   0 2 rP
@@ -76,8 +98,8 @@ G    gN2    2 0 gC2   ~gN1
 RG   gN2    2 0 gC2
 G    gN3    0 1 gC2   gC4
 RG   gN3    0 1 gC2   gC4
-G    rO2    1 2 rC2
-RG   rO2    1 2 rC2
+G    rO2    1 2 rC2   *:71.5
+RG   rO2    1 2 rC2   *:71.5
 G    rO3    0 2 rC3   +P
 RG   rO3    0 2 rC3   +P
 U    rOP1   0 2 rP
@@ -94,7 +116,7 @@ U    uN3    1 0 uC2   uC4
 RU   uN3    1 0 uC2   uC4
 U    uO2    0 2 uC2
 RU   uO2    0 2 uC2
-U    rO2    1 2 rC2
-RU   rO2    1 2 rC2
+U    rO2    1 2 rC2   *:71.5
+RU   rO2    1 2 rC2   *:71.5
 U    rO3    0 2 rC3   +P
 RU   rO3    0 2 rC3   +P

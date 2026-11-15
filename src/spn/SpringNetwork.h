@@ -664,7 +664,70 @@ class SpringNetwork
         Vector3f r;        // antecedent2 - antecedent1, lobe form only
         float m = 0.0f;    // the length shat was normalised by
         float sigma = 0.0f;// +1 or -1: which lobe won
+        float conek = 0.0f;// d(cos t)/d(cos theta), CONE form only -- see below
     };
+
+    // THE CONE FORM's one extra scalar. A rotating group's direction is the point
+    // of its cone nearest the partner, so with s the cosine of the angle to the
+    // bond axis and m = sqrt(1 - s^2) its sine,
+    //
+    //     cos t = lcos * s + lsin * m        (the angle to the partner)
+    //     conek = d(cos t)/ds = lcos - lsin * s / m
+    //
+    // and the chain rule the force already carries for a single antecedent needs
+    // only to be multiplied by it. It is 0 at perfect aim (s = cos ANGLE, where
+    // the weight is at its maximum) and it DIVERGES as m -> 0, which is the
+    // partner sitting on the axis and every azimuth being equivalent: the energy
+    // is exactly cos^2(ANGLE) there, the force's azimuth is not defined at all.
+    //
+    // BOUNDED BY AN ANGLE, and not by an epsilon, because what bounds it is a
+    // measurement and not a numerical scale: reconstructing a donor's direction
+    // from its antecedent is accurate to 8 to 15 degrees (see
+    // ParticleProperty.h). A force whose magnitude goes as 1/sin(theta) claims to
+    // resolve theta far below that, so m is floored at sin(1 deg) -- eight times
+    // finer than the direction is known -- and the bound is a refusal to compute
+    // a force more precisely than the geometry supports. It caps |conek| at
+    // lsin/sin(1 deg) = 54.4 for a hydroxyl, hence the angular force at about
+    // 300 kJ.mol-1.A-1, where the unbounded form reaches 3000 at a tenth of a
+    // degree. It touches no energy, ever: only this derivative.
+    //
+    // THIS IS NOT THE LEVER-ARM FLOOR THAT WAS REFUSED on the torsion, and the
+    // difference is the reason. There, a small lever arm was the SYMPTOM of a
+    // mesh that had frozen a valence angle at 178 degrees, so flooring it would
+    // have hidden a broken network; the guard stayed a bare NaN test on purpose.
+    // Here nothing is broken: a partner on the axis is a legitimate geometry
+    // whose AZIMUTH is undefined by rotational symmetry, the energy there is
+    // exactly cos^2(ANGLE), and what diverges is the magnitude of a force whose
+    // direction does not exist. A bare NaN test is also the WORSE option for a
+    // 1/m term -- it lets the force grow to 1e6 and then snap to zero.
+    //
+    // MEASURED, and it never binds where the term has any energy. 160 frames of
+    // 072 over 48 ps, 67 076 (cone site x partner under 7 A) evaluations, and 250
+    // frames of 075 over 50 ps:
+    //
+    //   distance         072: theta min   |conek|      075: theta min   |conek|
+    //   < 3.2 A (the well)     37.2 deg       0.9           12.8 deg       3.9
+    //   3.2 - 3.5 A             5.7 deg       9.2           20.8 deg       2.2
+    //   3.5 - 4.0 A             2.3 deg      23.0           14.6 deg       3.3
+    //   5.0 - 7.0 A             0.3 deg     175.3           13.2 deg       3.7
+    //
+    // theta and distance ANTI-CORRELATE, and not by luck: a partner on the axis
+    // sits in the line of the site's own bond extended, against the group's own
+    // atoms, which the core repulsion and the steric term forbid. So the 175.3 is
+    // reached only at 5.68 A, where the well is 0.6 kJ.mol-1 deep and the pair is
+    // never the engaged one. The largest angular force any pair could actually
+    // apply is 129.1 kJ.mol-1.A-1 (072, Lys15 NZ to Glu100 O, 3.90 A, 2.33 deg),
+    // below this bound's 300. Replacing the floor with a bare 1e-12 NaN test
+    // leaves both trajectories IDENTICAL TO THE BIT over those runs, so the bound
+    // costs nothing and buys a force that cannot run away.
+    //
+    // Nor does the cone form itself cost anything measurable. 072, 16 000 steps at
+    // 3 fs, CPU, three runs per arm: without the cone 242.42, 229.72 and
+    // 242.79 steps/s; with it 236.16, 240.78 and 240.24; with it and the floor
+    // replaced by 1e-12, 236.34. The arms overlap, so the difference is under this
+    // machine's run-to-run spread of about 6 % and no figure smaller than that can
+    // be quoted from it.
+    static constexpr float HBOND_CONE_SIN_FLOOR = 0.017452406f; // sin(1 degree)
 
     // Builds one end's geometry. `towards` is the unit vector from this site to
     // its partner, and it only matters for a lobe site, where it decides which

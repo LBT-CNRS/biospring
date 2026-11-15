@@ -856,6 +856,151 @@ TEST(Topology, hydrogen_bond_bisector_forces_match_energy_gradient)
     }
 }
 
+// THE CONE FORM, which is the one whose direction depends on the BOND and not
+// only on the site: a rotating group (hydroxyl, thiol, ammonium) aims its
+// hydrogen at the partner, so the weight is cos^2(theta - ANGLE) where theta is
+// the angle to the single bond axis. Two things need checking and they are
+// different: that the energy is the right function of the geometry, and that the
+// force is that energy's gradient. This test does the first.
+TEST(Topology, hydrogen_bond_cone_weight_is_the_offset_cosine)
+{
+    // antecedent -> donor along +x, so e1 is +x and theta is read directly.
+    // The acceptor is placed at a chosen theta, at the Morse minimum so the
+    // radial factor is exactly the well depth.
+    const float alpha = 71.5f;
+    const auto weight_at = [&](float theta_deg) {
+        topology::Topology top;
+        const float t = theta_deg * static_cast<float>(M_PI) / 180.0f;
+        const float re = 2.9f; // the shipped equilibrium
+        const std::array<std::array<float, 3>, 3> pos = {
+            {{0.0f, 0.0f, 0.0f}, {1.4f, 0.0f, 0.0f}, {1.4f + re * std::cos(t), re * std::sin(t), 0.0f}}};
+        for (size_t i = 0; i < pos.size(); ++i)
+        {
+            topology::ParticleProperties pp;
+            pp.set_position(Vector3f(pos[i][0], pos[i][1], pos[i][2]));
+            pp.set_mass(12.0f);
+            pp.set_residue_id(static_cast<int>(i) + 1);
+            top.add_particle(topology::Particle(pp));
+        }
+        spn::SpringNetwork spn;
+        top.to_spring_network(spn);
+        spn.getParticle(1).setDonorCapacity(1);
+        spn.getParticle(1).setAntecedentIndex(0);
+        spn.getParticle(1).setLobes(spn::Particle::HBOND_LOBES_CONE, alpha);
+        spn.getParticle(2).setAcceptorCapacity(1);
+        configuration::Configuration conf = configuration::defaultConfiguration();
+        conf.hbond.enable = true;
+        conf.hbond.cutoff = 7.0;
+        spn.setup(conf);
+        for (size_t i = 0; i < spn.getNumberOfParticles(); ++i)
+            spn.getParticle(i).resetForce();
+        spn.computeForces();
+        // At the Morse minimum the energy IS -De times the angular weight, and
+        // the acceptor has no antecedent so only the donor's factor applies.
+        return spn.getHydrogenBondEnergy() / -16.7f;
+    };
+
+    const auto expected = [&](float theta_deg) {
+        const float c = std::cos((theta_deg - alpha) * static_cast<float>(M_PI) / 180.0f);
+        return c > 0.0f ? c * c : 0.0f;
+    };
+
+    // ON the cone: a perfectly aimed hydroxyl scores 1, where the on-axis form
+    // it replaces could never score above cos^2(71.5) = 0.100.
+    EXPECT_NEAR(weight_at(alpha), 1.0f, 2e-3f);
+    // ON THE AXIS: every azimuth is equivalent and the weight is cos^2(ANGLE)
+    // exactly -- the value that used to be the ceiling is now the floor of the
+    // forward hemisphere.
+    EXPECT_NEAR(weight_at(0.0f), expected(0.0f), 2e-3f);
+    EXPECT_NEAR(weight_at(0.0f), 0.1004f, 2e-3f);
+    // And in between, on both sides of the cone.
+    for (const float theta : {20.0f, 40.0f, 60.0f, 85.0f, 110.0f, 140.0f})
+        EXPECT_NEAR(weight_at(theta), expected(theta), 3e-3f) << "theta " << theta;
+}
+
+// And the second: the force is that energy's gradient. The cone's chain rule is
+// the single-antecedent one scaled by d(cos t)/d(cos theta), which is a scalar
+// that is zero at perfect aim and negative past it -- a sign this test would
+// catch and no energy would.
+TEST(Topology, hydrogen_bond_cone_forces_match_energy_gradient)
+{
+    topology::Topology top;
+
+    // theta about 40 degrees, so the weight is strictly inside (0, 1) and the
+    // cone scalar is strictly negative; the acceptor is off the xy plane so a
+    // gradient that collapsed onto a plane would show.
+    const std::array<std::array<double, 3>, 3> pos = {
+        {{0.0, 0.0, 0.0}, {1.4, 0.0, 0.0}, {3.6, 1.75, 0.63}}};
+    for (size_t i = 0; i < pos.size(); ++i)
+    {
+        topology::ParticleProperties p;
+        p.set_position(Vector3f(static_cast<float>(pos[i][0]), static_cast<float>(pos[i][1]),
+                                static_cast<float>(pos[i][2])));
+        p.set_mass(12.0f);
+        p.set_residue_id(static_cast<int>(i) + 1);
+        top.add_particle(topology::Particle(p));
+    }
+
+    spn::SpringNetwork spn;
+    top.to_spring_network(spn);
+    spn.getParticle(1).setDonorCapacity(1);
+    spn.getParticle(1).setAntecedentIndex(0);
+    spn.getParticle(1).setLobes(spn::Particle::HBOND_LOBES_CONE, 71.5f);
+    spn.getParticle(2).setAcceptorCapacity(1);
+
+    configuration::Configuration conf = configuration::defaultConfiguration();
+    conf.hbond.enable = true;
+    conf.hbond.cutoff = 7.0;
+    spn.setup(conf);
+
+    auto energy = [&]() {
+        for (size_t i = 0; i < spn.getNumberOfParticles(); ++i)
+            spn.getParticle(i).resetForce();
+        spn.computeForces();
+        return spn.getHydrogenBondEnergy();
+    };
+
+    const float e0 = energy();
+    std::array<Vector3f, 3> analytic;
+    for (size_t i = 0; i < 3; ++i)
+        analytic[i] = spn.getParticle(i).getForce();
+
+    ASSERT_LT(e0, -1.0f);
+    ASSERT_GT(analytic[0].norm(), 1e-6f) << "the antecedent carries no force: the cone is not in play";
+
+    const float h = 1e-2f;
+    for (size_t i = 0; i < 3; ++i)
+    {
+        for (int dim = 0; dim < 3; ++dim)
+        {
+            const Vector3f saved = spn.getParticle(i).getPosition();
+            Vector3f displaced = saved;
+            auto set_dim = [&](Vector3f & v, float value) {
+                if (dim == 0) v.setX(value);
+                else if (dim == 1) v.setY(value);
+                else v.setZ(value);
+            };
+            auto get_dim = [&](const Vector3f & v) { return dim == 0 ? v.getX() : (dim == 1 ? v.getY() : v.getZ()); };
+
+            set_dim(displaced, get_dim(saved) + h);
+            spn.getParticle(i).setPosition(displaced);
+            const float e_plus = energy();
+
+            set_dim(displaced, get_dim(saved) - h);
+            spn.getParticle(i).setPosition(displaced);
+            const float e_minus = energy();
+
+            spn.getParticle(i).setPosition(saved);
+
+            const float fd = -(e_plus - e_minus) / (2.0f * h);
+            const float an = get_dim(analytic[i]) /
+                             static_cast<float>(biospring::forcefield::GLOBAL_SPRING_FORCE_CONVERT);
+            EXPECT_NEAR(fd, an, 3e-2f * std::max(1.0f, std::abs(an)))
+                << "particle " << i << " dim " << dim;
+        }
+    }
+}
+
 TEST(Topology, hydrogen_bond_acceptor_angle_forces_match_energy_gradient)
 {
     topology::Topology top;

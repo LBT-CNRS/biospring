@@ -22,6 +22,28 @@
 #
 #The classification is not invented here: it follows HBPLUS (McDonald &
 #Thornton) and Reduce/Probe, and the files it replaces carried it unchanged.
+#
+#A ROTATING GROUP gets a CONE, written '*:ANGLE' in the last column. A hydroxyl,
+#a thiol and an ammonium have no plane: their hydrogen turns about the single
+#heavy bond, so the direction is not a vector but a cone, and the ANGLE is
+#AMBER's own X-O-H or X-N-H complemented to 180 -- 71.5 degrees from
+#CT-OH-HO = 108.5 (k = 460 kJ.mol-1.rad-2), 67.0 from CA-OH-HO = 113.0, 70.5
+#from CT-N3-H = 109.5, 84.0 from CT-SH-HS = 96.0.
+#
+#It serves BOTH roles of such a site, and that is not an approximation: on an
+#sp3 oxygen carrying one carbon and one hydrogen, the hydrogen AND the two lone
+#pairs all sit at about the same tetrahedral angle from the C->O axis, differing
+#only in azimuth -- which is exactly what a cone describes and what a single
+#on-axis direction got wrong for the donor and the acceptor at once.
+#
+#WHAT IT FIXES, measured. Without it the direction was placed ON the axis, where
+#no hydrogen can be, so the best weight a perfectly aimed hydroxyl donation could
+#score was cos^2(71.5) = 0.100. On 075's GNRA tetraloop the G 2'-OH -> A N7 bond
+#-- reported in 86 % of GNRA structures -- scored 0.060 and carried
+#-0.90 kJ.mol-1 of a 16.7 kJ.mol-1 well, while the same two residues bonded the
+#other way round, A N6 -> G 2'-OH, scored 0.655 and -8.27 kJ.mol-1 because that
+#geometry runs along the axis. Donor and acceptor came out swapped, held in 100 %
+#of 50 samples.
 
 ACE  XO    0 2 XC
 
@@ -46,7 +68,7 @@ ASP  DOD2  0 2 DCG
 
 CYS  CN    1 0 CCA -C
 CYS  CO    0 2 CC
-CYS  CSG   1 1 CCB
+CYS  CSG   1 1 CCB   *:84.0
 
 GLN  QN    1 0 QCA -C
 GLN  QO    0 2 QC
@@ -74,7 +96,7 @@ LEU  LO    0 2 LC
 
 LYS  KN    1 0 KCA -C
 LYS  KO    0 2 KC
-LYS  KNZ   3 0 KCE
+LYS  KNZ   3 0 KCE   *:70.5
 
 MET  MN    1 0 MCA -C
 MET  MO    0 2 MC
@@ -88,11 +110,11 @@ PRO  PO    0 2 PC
 
 SER  SN    1 0 SCA -C
 SER  SO    0 2 SC
-SER  SOG   1 2 SCB
+SER  SOG   1 2 SCB   *:71.5
 
 THR  TN    1 0 TCA -C
 THR  TO    0 2 TC
-THR  TOG1  1 2 TCB
+THR  TOG1  1 2 TCB   *:71.5
 
 TRP  WN    1 0 WCA -C
 TRP  WO    0 2 WC
@@ -100,7 +122,7 @@ TRP  WNE1  1 0 WCD1
 
 TYR  YN    1 0 YCA -C
 TYR  YO    0 2 YC
-TYR  YOH   1 2 YCZ
+TYR  YOH   1 2 YCZ   *:67.0
 
 VAL  VN    1 0 VCA -C
 VAL  VO    0 2 VC

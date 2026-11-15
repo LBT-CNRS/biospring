@@ -312,6 +312,42 @@ SpringNetwork::HydrogenBondSite SpringNetwork::hydrogenBondSite(const Particle &
         return site;
     site.e1 = u1 / site.l1;
 
+    // THE CONE: no plane atom, so the azimuth is read off the BOND. The direction
+    // is the point of the cone nearest the partner, which is reached by rotating
+    // the axis towards the partner by the lobe angle, inside the plane the two
+    // span. `towards` is unit by this function's contract, so s is a cosine and m
+    // its sine.
+    if (lobes == Particle::HBOND_LOBES_CONE)
+    {
+        const float sproj = site.e1.dot(towards);
+        const Vector3f q = towards - site.e1 * sproj;
+        site.m = q.norm();
+        site.lobes = lobes;
+        site.lcos = lcos;
+        site.lsin = lsin;
+        site.sigma = 1.0f; // the best azimuth, by construction: there is no second lobe
+        site.hlen = 1.0f;
+        site.l2 = 0.0f;
+        site.conek = lcos - lsin * sproj / std::max(site.m, HBOND_CONE_SIN_FLOOR);
+        if (site.m <= 1e-6f)
+        {
+            // The partner is ON the axis. Every azimuth gives the same angle to
+            // it, so the energy is exactly cos^2(angle) and any perpendicular
+            // serves; it is chosen deterministically rather than left to
+            // whatever q/|q| returns, so two runs cannot disagree. The force is
+            // the floored one above, pointing along this arbitrary azimuth.
+            const Vector3f axis = std::abs(site.e1.getX()) < 0.9f ? Vector3f(1.0f, 0.0f, 0.0f)
+                                                                  : Vector3f(0.0f, 1.0f, 0.0f);
+            const Vector3f perp = site.e1 ^ axis;
+            site.shat = perp / perp.norm();
+        }
+        else
+            site.shat = q / site.m;
+        site.hhat = site.e1 * lcos + site.shat * lsin;
+        site.valid = true;
+        return site;
+    }
+
     if (lobes != Particle::HBOND_LOBES_NONE && a2 >= 0)
     {
         // The plane atom, taken from the SAME atom the bisector form would have
@@ -697,6 +733,19 @@ void SpringNetwork::computeHydrogenBondForces()
                 f1 = (t - st.e1 * st.e1.dot(t)) * (g / st.l1);
                 if (st.l2 > 1e-6f)
                     f2 = (t - st.e2 * st.e2.dot(t)) * (g / st.l2);
+                return;
+            }
+            // CONE FORM. cos t = lcos s + lsin sqrt(1 - s^2) with s = e1.towards,
+            // so the whole dependence on the antecedent goes through s and the
+            // single-antecedent force is simply scaled by d(cos t)/ds. The
+            // azimuth contributes nothing: the direction is chosen to MAXIMISE
+            // cos t over it, so its own derivative vanishes there -- the same
+            // envelope argument that lets the partner's gradient below keep the
+            // fixed-direction expression.
+            if (st.lobes == Particle::HBOND_LOBES_CONE)
+            {
+                const Vector3f ts = towards - st.e1 * st.e1.dot(towards);
+                f1 = ts * (k * st.conek / st.l1);
                 return;
             }
             const Vector3f ta = (towards - st.e1 * st.e1.dot(towards)) / st.l1;

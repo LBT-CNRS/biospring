@@ -1514,17 +1514,23 @@ TEST(SpringNetworkOpenCL, HydrogenBondsMatchTheCPUInEveryDirectionalForm)
     // twice at two strides again.
     const unsigned STEPS = 200;
 
-    // Three directional forms, so the device is compared on every code path the
+    // Four directional forms, so the device is compared on every code path the
     // .hbond table can ask for. The out-of-plane angle is 30 degrees rather than the
     // 75 a real Burgi-Dunitz site wants, because this ladder puts its partner nearly
     // ON the axis: at 75 the weight would be cos^2(75) = 0.067 and the comparison
     // would sit where the term does almost nothing.
+    //
+    // The CONE is the one form whose direction depends on the BOND, so its gradient
+    // carries a scalar the other three do not -- and this ladder's near-axial
+    // geometry is where that scalar is largest and its floor can bind, which is the
+    // place the two backends are most likely to disagree about it.
     struct Form { int mode; float angle; const char * name; };
-    const Form forms[3] = {{spn::Particle::HBOND_LOBES_NONE, 62.0f, "bisector"},
+    const Form forms[4] = {{spn::Particle::HBOND_LOBES_NONE, 62.0f, "bisector"},
                            {spn::Particle::HBOND_LOBES_IN_PLANE, 62.0f, "lobes in plane"},
-                           {spn::Particle::HBOND_LOBES_OUT_OF_PLANE, 30.0f, "lobes out of plane"}};
-    float energy[3] = {0.0f, 0.0f, 0.0f};
-    for (int pass = 0; pass < 3; ++pass)
+                           {spn::Particle::HBOND_LOBES_OUT_OF_PLANE, 30.0f, "lobes out of plane"},
+                           {spn::Particle::HBOND_LOBES_CONE, 71.5f, "cone"}};
+    float energy[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    for (int pass = 0; pass < 4; ++pass)
     {
         const Form form = forms[pass];
         const char * what = form.name;
@@ -1601,6 +1607,9 @@ TEST(SpringNetworkOpenCL, HydrogenBondsMatchTheCPUInEveryDirectionalForm)
     EXPECT_GT(std::abs(energy[1] - energy[2]), 1.0f)
         << "in-plane " << energy[1] << " and out-of-plane " << energy[2]
         << " kJ/mol agree, so the two lobe geometries are the same code path";
+    EXPECT_GT(std::abs(energy[2] - energy[3]), 1.0f)
+        << "out-of-plane " << energy[2] << " and cone " << energy[3]
+        << " kJ/mol agree, so the cone mode never reached the device";
 }
 
 // The ISOSTERICITY REDUCTION on the device, against the CPU.

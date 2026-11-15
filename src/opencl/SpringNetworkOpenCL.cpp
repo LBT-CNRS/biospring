@@ -3129,7 +3129,9 @@ void SpringNetworkOpenCL::_uploadHydrogenBondTopology()
 	// int4 rather than int2: x and y are the two antecedents, z is the lobe mode
 	// (ParticleProperties::HBOND_LOBES_*) saying whether y is a PLANE reference and
 	// which way the lobes go, and w is the lobe angle in MILLIDEGREES. An OpenCL
-	// int3 occupies four words anyway, so both extra fields are free.
+	// int3 occupies four words anyway, so both extra fields are free. The CONE mode
+	// leaves y at -1: a rotating group has no plane and therefore no plane atom,
+	// and the kernel reads its azimuth off the bond.
 	std::vector<cl_int4> antecedent(_nbparticlesocl);
 	std::vector<cl_int4> glycosidic(_nbparticlesocl);
 	std::vector<int> resid(_nbparticlesocl, -1);
