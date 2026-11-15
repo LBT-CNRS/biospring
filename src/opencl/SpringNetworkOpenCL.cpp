@@ -3323,6 +3323,11 @@ void SpringNetworkOpenCL::_warnAboutTermsTheDeviceIgnores() const
 	if (isHydrogenBondEnabled() && !getHydrogenBondGroups().empty())
 		add("the hydrogen bond table's GROUPs (its Morse parameters are one set per network here)");
 	if (isRigidBodyEnabled())       add("rigidbody");
+	// The desolvation cost is a per-PAIR well depth, and the three hydrogen bond
+	// kernels take the depth as a scalar argument: giving it the per-site
+	// surfaces means a buffer and an extra argument on each. Refused rather than
+	// silently ignored until the measurement says it is worth that.
+	if (_config.hbond.enable && _config.hbond.desolvation > 0.0) add("hbond.desolvation");
 	// biospring.cl has no hydrogen bond code at all: not the Morse well, not
 	// the two-sided angular weight, not the per-step re-pairing. A .msp with
 	// hbond.enable = 1 run through --opencl is therefore a DIFFERENT model,
