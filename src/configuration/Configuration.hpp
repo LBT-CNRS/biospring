@@ -326,6 +326,7 @@ inline Configuration defaultConfiguration()
     config.hbond.scale = 1.0;
     config.hbond.path = "";
     config.hbond.log = "";
+    config.hbond.namedhydrogen = false;
     config.hbond.isostericity = false;
     config.hbond.isostericitytwosided = false;
     config.hbond.isostericitydistance = 10.46;

@@ -788,7 +788,17 @@ class SpringNetwork
 
     // Where a donor's hydrogen or an acceptor's lone pair points, as a unit
     // vector, or zero when it names no antecedent. `towards` selects the lobe.
-    Vector3f donorDirection(const Particle & p, const Vector3f & towards) const;
+    /// @param donating true for the end that DONATES this bond, which then takes
+    ///     its own explicit hydrogen when it names one (see
+    ///     ParticleProperties::HBOND_LOBES_HYDROGEN); false for the accepting
+    ///     end, whose lone pairs are in no file and stay reconstructed.
+    Vector3f donorDirection(const Particle & p, const Vector3f & towards, bool donating) const;
+
+    // Which atom the DONATING side's direction is built from, and in which form.
+    bool _namesItsHydrogen(const Particle & p) const;
+    int _donorSideAntecedent(size_t i) const;
+    int _donorSideAntecedent2(size_t i) const;
+    int _donorSideLobes(size_t i) const;
     virtual void computeParticleForces();
     virtual void updateParticlePositions();
 

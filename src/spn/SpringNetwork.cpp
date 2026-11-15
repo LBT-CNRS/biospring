@@ -213,10 +213,10 @@ void SpringNetwork::dumpHydrogenBonds(const std::string & path, int step) const
             if (distance > 1e-6f)
             {
                 const Vector3f vhat = v / distance;
-                const Vector3f hd = donorDirection(d, vhat);
+                const Vector3f hd = donorDirection(d, vhat, true);
                 if (hd.norm() > 1e-6f)
                     w *= forcefield::hydrogen_bond_angular_factor(hd.dot(vhat));
-                const Vector3f ha = donorDirection(a, -vhat);
+                const Vector3f ha = donorDirection(a, -vhat, false);
                 if (ha.norm() > 1e-6f)
                     w *= forcefield::hydrogen_bond_angular_factor(ha.dot(-vhat));
             }
@@ -306,6 +306,22 @@ SpringNetwork::HydrogenBondSite SpringNetwork::hydrogenBondSite(const Particle &
     HydrogenBondSite site;
     if (a1 < 0)
         return site;
+    if (lobes == Particle::HBOND_LOBES_HYDROGEN)
+    {
+        // Handled first and on its own: here a1 is the site's own HYDROGEN, so
+        // the direction runs self -> a1 and not away from it. See the branch
+        // below the preamble for the text; this is only the dispatch.
+        const Vector3f u = _particles[static_cast<size_t>(a1)].getPosition() - self.getPosition();
+        site.l1 = u.norm();
+        if (site.l1 <= 1e-6f)
+            return site;
+        site.e1 = u / site.l1;
+        site.hhat = site.e1;
+        site.hlen = 1.0f;
+        site.lobes = lobes;
+        site.valid = true;
+        return site;
+    }
     const Vector3f u1 = self.getPosition() - _particles[static_cast<size_t>(a1)].getPosition();
     site.l1 = u1.norm();
     if (site.l1 <= 1e-6f)
@@ -413,11 +429,41 @@ SpringNetwork::HydrogenBondSite SpringNetwork::hydrogenBondSite(const Particle &
 // It exists because the direction was computed in three separate places (the
 // force, the candidate ranking, the log) and fixing one of them left the
 // other two reporting the old answer, which read as "the fix does nothing".
-Vector3f SpringNetwork::donorDirection(const Particle & p, const Vector3f & towards) const
+Vector3f SpringNetwork::donorDirection(const Particle & p, const Vector3f & towards, bool donating) const
 {
-    const HydrogenBondSite s = hydrogenBondSite(p, p.antecedentIndex(), p.antecedentIndex2(), p.lobeMode(),
-                                                p.lobeCos(), p.lobeSin(), towards);
+    const size_t i = static_cast<size_t>(p.getId());
+    const int a1 = donating ? _donorSideAntecedent(i) : p.antecedentIndex();
+    const int a2 = donating ? _donorSideAntecedent2(i) : p.antecedentIndex2();
+    const int lobes = donating ? _donorSideLobes(i) : p.lobeMode();
+    const HydrogenBondSite s =
+        hydrogenBondSite(p, a1, a2, lobes, p.lobeCos(), p.lobeSin(), towards);
     return s.valid ? s.hhat : Vector3f();
+}
+
+// Which atom the DONATING side's direction is built from, and in which form: the
+// site's own hydrogen when it names one, its antecedent otherwise. The ACCEPTING
+// side never takes the hydrogen -- it is the donor's, and that side's lone pairs
+// are not in any file. Three lines rather than one expression at four call sites,
+// because a direction computed in several places and fixed in one is exactly the
+// defect hydrogenBondSite was factored out to stop.
+bool SpringNetwork::_namesItsHydrogen(const Particle & p) const
+{
+    return _config.hbond.namedhydrogen && p.hasDonorHydrogen();
+}
+int SpringNetwork::_donorSideAntecedent(size_t i) const
+{
+    const Particle & p = _particles[i];
+    return _namesItsHydrogen(p) ? p.donorHydrogenIndex() : p.antecedentIndex();
+}
+int SpringNetwork::_donorSideAntecedent2(size_t i) const
+{
+    const Particle & p = _particles[i];
+    return _namesItsHydrogen(p) ? -1 : p.antecedentIndex2();
+}
+int SpringNetwork::_donorSideLobes(size_t i) const
+{
+    const Particle & p = _particles[i];
+    return _namesItsHydrogen(p) ? Particle::HBOND_LOBES_HYDROGEN : p.lobeMode();
 }
 
 // A base atom, as opposed to a sugar or a phosphate one. The name the topology
@@ -600,11 +646,11 @@ void SpringNetwork::computeHydrogenBondForces()
     for (size_t i = 0; i + 1 < _hbDonorOffset.size(); ++i)
         for (size_t s = _hbDonorOffset[i]; s < _hbDonorOffset[i + 1]; ++s)
             if (_hbDonorSlot[s] >= 0)
-                bonds.push_back({i, static_cast<size_t>(_hbDonorSlot[s]), getParticle(i).antecedentIndex(),
-                                 getParticle(i).antecedentIndex2(),
+                bonds.push_back({i, static_cast<size_t>(_hbDonorSlot[s]), _donorSideAntecedent(i),
+                                 _donorSideAntecedent2(i),
                                  getParticle(static_cast<size_t>(_hbDonorSlot[s])).antecedentIndex(),
                                  getParticle(static_cast<size_t>(_hbDonorSlot[s])).antecedentIndex2(),
-                                 getParticle(i).lobeMode(),
+                                 _donorSideLobes(i),
                                  getParticle(static_cast<size_t>(_hbDonorSlot[s])).lobeMode()});
 
     // TEN slots per bond: two antecedents on each side, the donor, the
@@ -733,6 +779,16 @@ void SpringNetwork::computeHydrogenBondForces()
                 f1 = (t - st.e1 * st.e1.dot(t)) * (g / st.l1);
                 if (st.l2 > 1e-6f)
                     f2 = (t - st.e2 * st.e2.dot(t)) * (g / st.l2);
+                return;
+            }
+            // EXPLICIT HYDROGEN. The same expression with the opposite SIGN, and
+            // the sign is the whole of the difference: every other form builds
+            // its direction as (self - a1), so d(cos t)/d(a1) carries a minus,
+            // while here it is (H - self) and it does not. The projector is
+            // redundant -- t is already perpendicular to e1 -- and kept out.
+            if (st.lobes == Particle::HBOND_LOBES_HYDROGEN)
+            {
+                f1 = (towards - st.hhat * c) * (-k / st.l1);
                 return;
             }
             // CONE FORM. cos t = lcos s + lsin sqrt(1 - s^2) with s = e1.towards,
@@ -2239,19 +2295,33 @@ void SpringNetwork::_assignHydrogenBondPairs()
                 // win one. Scoring by the real strength drops them without a
                 // residue-separation rule, which would have thrown away the
                 // legitimate side-chain bonds between adjacent residues too.
+                // The weight for ONE orientation: `d` donates, `a` accepts. The
+                // acceptor's own geometry decides as much as the donor's -- a
+                // lone pair pointing away forbids the bond as surely as a
+                // hydrogen pointing away does -- but it is RECONSTRUCTED where
+                // the donor's may be NAMED, because a lone pair is in no file.
+                const auto oriented = [&](const Particle & d, const Particle & a, const Vector3f & dtoa) {
+                    float w = 1.0f;
+                    const Vector3f hd = donorDirection(d, dtoa, true);
+                    if (hd.norm() > 1e-6f)
+                        w *= forcefield::hydrogen_bond_angular_factor(hd.dot(dtoa));
+                    const Vector3f ha = donorDirection(a, -dtoa, false);
+                    if (ha.norm() > 1e-6f)
+                        w *= forcefield::hydrogen_bond_angular_factor(ha.dot(-dtoa));
+                    return w;
+                };
+                // WHICH WAY ROUND, by the same rule the confirmation below uses
+                // -- i donates when its own donor slot and j's acceptor slot are
+                // both free, otherwise j does. The two orientations gave the
+                // same number as long as a site had ONE direction whatever its
+                // role; a donor that names its own hydrogen does not, and
+                // scoring a pair in the orientation it will not take ranks it on
+                // an energy the force will never apply.
                 float weight = 1.0f;
                 if (distance > 1e-6f)
                 {
                     const Vector3f vhat = (q.getPosition() - p.getPosition()) / distance;
-                    const Vector3f hd = donorDirection(p, vhat);
-                    if (hd.norm() > 1e-6f)
-                        weight *= forcefield::hydrogen_bond_angular_factor(hd.dot(vhat));
-                    // The acceptor's own geometry decides too: a lone pair
-                    // pointing away forbids the bond as surely as a hydrogen
-                    // pointing away does.
-                    const Vector3f ha = donorDirection(q, -vhat);
-                    if (ha.norm() > 1e-6f)
-                        weight *= forcefield::hydrogen_bond_angular_factor(ha.dot(-vhat));
+                    weight = (i_donor && free_acceptor(j)) ? oriented(p, q, vhat) : oriented(q, p, -vhat);
                 }
                 // Ranked on the well this COUPLE would use, not the force
                 // field's: a pair that carries a group is worth what its own

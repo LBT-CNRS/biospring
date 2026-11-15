@@ -571,7 +571,7 @@ TEST_P(HydrogenBondLobeForces, match_energy_gradient_by_finite_differences)
     // derivative is zero or saturated and the test passes on a radial force.
     {
         const Vector3f v = spn.getParticle(3).getPosition() - spn.getParticle(2).getPosition();
-        const Vector3f hd = spn.donorDirection(spn.getParticle(2), v / v.norm());
+        const Vector3f hd = spn.donorDirection(spn.getParticle(2), v / v.norm(), true);
         const float w = biospring::forcefield::hydrogen_bond_angular_factor(hd.dot(v / v.norm()));
         ASSERT_GT(w, 0.1f) << "angular weight " << w << " is too close to zero";
         ASSERT_LT(w, 0.95f) << "angular weight " << w << " is saturated";
@@ -659,7 +659,7 @@ TEST(Topology, a_lobe_site_reduces_to_the_axis_when_the_partner_is_on_it)
     // The axis form: antecedent 0 only, so the direction is +x exactly.
     spn.getParticle(2).setLobes(spn::Particle::HBOND_LOBES_NONE, 62.0f);
     spn.getParticle(2).setAntecedentIndex2(-1);
-    const Vector3f axis = spn.donorDirection(spn.getParticle(2), towards);
+    const Vector3f axis = spn.donorDirection(spn.getParticle(2), towards, true);
     EXPECT_NEAR(axis.dot(towards), 1.0f, 1e-5f);
 
     // Either lobe form: the same axis, tilted by the site's own angle. Both must be
@@ -671,7 +671,7 @@ TEST(Topology, a_lobe_site_reduces_to_the_axis_when_the_partner_is_on_it)
         for (float angle : {62.0f, 75.0f, 105.0f})
         {
             spn.getParticle(2).setLobes(mode, angle);
-            const Vector3f lobe = spn.donorDirection(spn.getParticle(2), towards);
+            const Vector3f lobe = spn.donorDirection(spn.getParticle(2), towards, true);
             EXPECT_NEAR(lobe.dot(towards), std::cos(angle * static_cast<float>(M_PI) / 180.0f), 1e-4f)
                 << "mode " << mode << " angle " << angle;
             EXPECT_NEAR(lobe.norm(), 1.0f, 1e-5f) << "mode " << mode << " angle " << angle;
@@ -862,6 +862,114 @@ TEST(Topology, hydrogen_bond_bisector_forces_match_energy_gradient)
 // the angle to the single bond axis. Two things need checking and they are
 // different: that the energy is the right function of the geometry, and that the
 // force is that energy's gradient. This test does the first.
+// THE EXPLICIT HYDROGEN FORM, whose whole difference from the single-antecedent
+// one is a SIGN: every other form builds its direction as (self - antecedent), so
+// the chain rule carries a minus onto that atom, while this one is (H - self) and
+// does not. Nothing but a finite-difference check sees a sign: the energy, the
+// weight, the bond count and the direction are all identical under it, and only
+// the force on the hydrogen comes out backwards.
+TEST(Topology, hydrogen_bond_explicit_hydrogen_forces_match_energy_gradient)
+{
+    topology::Topology top;
+
+    // antecedent, donor, its hydrogen, acceptor -- four, so the antecedent is a
+    // real heavy neighbour and not the hydrogen itself. It sits on -x, so the
+    // axis form would aim at +x, 38 degrees off where the hydrogen actually
+    // points: a direction that fell back to it would be unmissable. The hydrogen
+    // is off the donor-acceptor line, so the weight is strictly inside (0, 1)
+    // and its derivative neither zero nor saturated, and the acceptor is off the
+    // xy plane so a gradient that collapsed onto a plane would show.
+    const std::array<std::array<double, 3>, 4> pos = {
+        {{-1.40, 0.0, 0.0}, {0.0, 0.0, 0.0}, {0.60, 0.76, 0.0}, {2.60, 1.20, 0.50}}};
+    for (size_t i = 0; i < pos.size(); ++i)
+    {
+        topology::ParticleProperties p;
+        p.set_position(Vector3f(static_cast<float>(pos[i][0]), static_cast<float>(pos[i][1]),
+                                static_cast<float>(pos[i][2])));
+        p.set_mass(i == 2 ? 1.008f : 12.0f);
+        // The antecedent, the donor and its hydrogen are one residue; the
+        // acceptor is another, since the pairing rule skips a candidate inside
+        // the donor's own residue.
+        p.set_residue_id(i == 3 ? 2 : 1);
+        top.add_particle(topology::Particle(p));
+    }
+
+    spn::SpringNetwork spn;
+    top.to_spring_network(spn);
+    spn.getParticle(1).setDonorCapacity(1);
+    spn.getParticle(1).setAntecedentIndex(0);        // a real antecedent, which...
+    spn.getParticle(1).setDonorHydrogenIndex(2);     // ...the named hydrogen beats
+    spn.getParticle(3).setAcceptorCapacity(1);
+
+    configuration::Configuration conf = configuration::defaultConfiguration();
+    conf.hbond.enable = true;
+    conf.hbond.cutoff = 7.0;
+    conf.hbond.namedhydrogen = true;
+    spn.setup(conf);
+
+    auto energy = [&]() {
+        for (size_t i = 0; i < spn.getNumberOfParticles(); ++i)
+            spn.getParticle(i).resetForce();
+        spn.computeForces();
+        return spn.getHydrogenBondEnergy();
+    };
+
+    // The direction must BE the hydrogen's, to the bit, and not the axis -- which
+    // here is its exact opposite, so a form that fell back would be unmissable.
+    const Vector3f v = spn.getParticle(3).getPosition() - spn.getParticle(1).getPosition();
+    const Vector3f h = spn.donorDirection(spn.getParticle(1), v / v.norm(), true);
+    const Vector3f real = (spn.getParticle(2).getPosition() - spn.getParticle(1).getPosition());
+    EXPECT_NEAR(h.dot(real / real.norm()), 1.0f, 1e-5f) << "the direction is not the hydrogen's";
+    // And the ACCEPTING role of the same site still reconstructs: away from the
+    // antecedent, which here is the opposite of the hydrogen's own side.
+    const Vector3f asite = spn.donorDirection(spn.getParticle(1), v / v.norm(), false);
+    EXPECT_NEAR(asite.dot(Vector3f(1.0f, 0.0f, 0.0f)), 1.0f, 1e-5f)
+        << "the accepting role took the hydrogen, which is the donor's";
+    const float w = biospring::forcefield::hydrogen_bond_angular_factor(h.dot(v / v.norm()));
+    ASSERT_GT(w, 0.1f) << "angular weight " << w << " too close to zero to test a gradient";
+    ASSERT_LT(w, 0.95f) << "angular weight " << w << " saturated";
+
+    const float e0 = energy();
+    std::array<Vector3f, 4> analytic;
+    for (size_t i = 0; i < 4; ++i)
+        analytic[i] = spn.getParticle(i).getForce();
+
+    ASSERT_LT(e0, -1.0f);
+    ASSERT_GT(analytic[2].norm(), 1e-6f) << "the hydrogen carries no force: the form is not in play";
+
+    const float step = 1e-2f;
+    for (size_t i = 0; i < 4; ++i)
+    {
+        for (int dim = 0; dim < 3; ++dim)
+        {
+            const Vector3f saved = spn.getParticle(i).getPosition();
+            Vector3f displaced = saved;
+            auto set_dim = [&](Vector3f & u, float value) {
+                if (dim == 0) u.setX(value);
+                else if (dim == 1) u.setY(value);
+                else u.setZ(value);
+            };
+            auto get_dim = [&](const Vector3f & u) { return dim == 0 ? u.getX() : (dim == 1 ? u.getY() : u.getZ()); };
+
+            set_dim(displaced, get_dim(saved) + step);
+            spn.getParticle(i).setPosition(displaced);
+            const float e_plus = energy();
+
+            set_dim(displaced, get_dim(saved) - step);
+            spn.getParticle(i).setPosition(displaced);
+            const float e_minus = energy();
+
+            spn.getParticle(i).setPosition(saved);
+
+            const float fd = -(e_plus - e_minus) / (2.0f * step);
+            const float an = get_dim(analytic[i]) /
+                             static_cast<float>(biospring::forcefield::GLOBAL_SPRING_FORCE_CONVERT);
+            EXPECT_NEAR(fd, an, 3e-2f * std::max(1.0f, std::abs(an)))
+                << "particle " << i << " dim " << dim;
+        }
+    }
+}
+
 TEST(Topology, hydrogen_bond_cone_weight_is_the_offset_cosine)
 {
     // antecedent -> donor along +x, so e1 is +x and theta is read directly.

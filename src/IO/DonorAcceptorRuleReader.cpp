@@ -291,6 +291,61 @@ void DonorAcceptorRuleReader::tagParticles(spn::SpringNetwork & spn) const
         }
     }
 
+    // THE DONOR'S OWN HYDROGEN, resolved from the topology and from no table, for
+    // the same reason the glycosidic frame is: which hydrogen hangs off a donor is
+    // a fact about the structure, not a parameter anyone could tune. A neighbour
+    // of mass under 2 Da within 1.5 A, inside the same residue -- the only mass
+    // under 4 Da in any of these topologies is 1.008, and the next hydrogen along
+    // sits about 2 A away, so neither test is close to its margin.
+    //
+    // ONLY when the site carries EXACTLY ONE. Two or three equivalent hydrogens
+    // are what the lobe and cone forms were built for; see
+    // ParticleProperties::HBOND_LOBES_HYDROGEN for what that costs and why
+    // lifting it needs an array rather than an index.
+    {
+        std::map<std::tuple<std::string, int>, std::vector<unsigned>> inresidue;
+        for (unsigned i = 0; i < spn.getNumberOfParticles(); ++i)
+        {
+            const spn::Particle & p = spn.getParticle(i);
+            inresidue[std::make_tuple(p.getChainName(), static_cast<int>(p.getResId()))].push_back(i);
+        }
+        unsigned nb_named = 0, nb_several = 0, nb_none = 0;
+        for (unsigned i = 0; i < spn.getNumberOfParticles(); ++i)
+        {
+            spn::Particle & p = spn.getParticle(i);
+            if (p.donorCapacity() <= 0)
+                continue;
+            int found = -1;
+            unsigned count = 0;
+            for (const unsigned j : inresidue[std::make_tuple(p.getChainName(), static_cast<int>(p.getResId()))])
+            {
+                if (j == i)
+                    continue;
+                const spn::Particle & q = spn.getParticle(j);
+                if (q.getMass() >= 2.0f)
+                    continue;
+                if ((q.getPosition() - p.getPosition()).norm() >= 1.5f)
+                    continue;
+                ++count;
+                found = static_cast<int>(j);
+            }
+            if (count == 1)
+            {
+                p.setDonorHydrogenIndex(found);
+                ++nb_named;
+            }
+            else if (count > 1)
+                ++nb_several;
+            else
+                ++nb_none;
+        }
+        if (nb_named + nb_several > 0)
+            logging::info("Donor hydrogens: %d donor(s) name their own hydrogen and will use it instead of a "
+                          "reconstruction, %d carry several and keep their lobe or cone form, %d carry none "
+                          "(a coarse bead, or a topology without hydrogens).",
+                          nb_named, nb_several, nb_none);
+    }
+
     // THE GLYCOSIDIC FRAME, resolved from the topology itself and from no table
     // at all: the glycosidic bond is C1'-N9 in a purine and C1'-N1 in a
     // pyrimidine, which is the definition of the bond and not a parameter

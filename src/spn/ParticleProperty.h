@@ -187,10 +187,40 @@ class ParticleProperty
     // the energy is still exactly cos^2(ANGLE) while the force direction is not,
     // which is the one place this form and a thermal average over the rotor
     // disagree. See SpringNetwork::hydrogenBondSite for what that costs, measured.
+    //   4  HYDROGEN   not a reconstruction at all: the direction is the site's own
+    //                 explicit HYDROGEN, donor -> H. Resolved from the topology
+    //                 and from no table, the way the glycosidic frame is, and
+    //                 used only where the site DONATES -- an acceptor's lone
+    //                 pairs are not in the file and still have to be
+    //                 reconstructed.
+    //
+    // WHY IT IS WORTH A FIFTH MODE. Every form above answers the same question --
+    // where does the hydrogen point -- without the hydrogen. Measured on 072's
+    // own hydrogens, over the held bonds where a cone site donates, the error
+    // against the real O-H or N-H direction is 72.5 degrees median on the axis
+    // and 21.9 with the cone, but its ninth decile is 121.3 and its worst 138.7:
+    // the cone assumes the rotor is already turned towards the partner, and when
+    // it is not, aiming at the partner lands up to 2 x ANGLE away. In kJ.mol-1
+    // against the weight the real hydrogen gives, over 30 bonds, the axis form is
+    // +187.00 too weak and the cone -66.44 too strong, of which -22.72 sits on
+    // the six bonds past 90 degrees.
+    //
+    // Naming the hydrogen makes that error EXACTLY ZERO, by construction, on any
+    // all-atom input -- and 133 of 075's 389 particles and 1424 of 072's 2814 are
+    // hydrogens, so the information was there all along.
+    //
+    // ONLY WHERE THE SITE CARRIES EXACTLY ONE. A site with two or three
+    // equivalent hydrogens -- an exocyclic amine, a lysine ammonium -- is what
+    // the lobe and cone forms were built for, and they are measured at 8 to 15
+    // degrees there, which costs at most 7 % of a weight. Keeping those on their
+    // own form is a scope decision and not a physical one: extending this to
+    // them needs a per-particle ARRAY of hydrogens, since the bond must take the
+    // best-aimed of several, and that is the only thing in the way.
     static const int HBOND_LOBES_NONE = 0;
     static const int HBOND_LOBES_IN_PLANE = 1;
     static const int HBOND_LOBES_OUT_OF_PLANE = 2;
     static const int HBOND_LOBES_CONE = 3;
+    static const int HBOND_LOBES_HYDROGEN = 4;
 
     // Which named set of Morse parameters this site belongs to, 1-based; 0 is
     // the force field's own. A PAIR uses the group's parameters only when both
@@ -214,6 +244,18 @@ class ParticleProperty
     // names the SUGAR and not the base. The pair of indices is set together or
     // not at all, so hasGlycosidicFrame is a single test (see
     // forcefield/shared/hbond_shared.h for what it is measured for).
+    // THE SITE'S OWN HYDROGEN, when it donates and carries exactly one: the index
+    // of the hydrogen bonded to it, -1 otherwise. Resolved from the topology by
+    // DonorAcceptorRuleReader -- mass under 2 Da within 1.5 A inside the same
+    // residue -- and never from a table, because which hydrogen hangs off a
+    // donor is a fact about the structure and not a parameter.
+    //
+    // It does NOT replace the antecedent: the antecedent still carries the
+    // ACCEPTOR role of the same site, whose lone pairs no file holds.
+    int donorHydrogenIndex() const { return _donorhydrogen; }
+    void setDonorHydrogenIndex(int index) { _donorhydrogen = index; }
+    bool hasDonorHydrogen() const { return _donorhydrogen >= 0; }
+
     int glycosidicC1Index() const { return _glycosidicc1; }
     int glycosidicNIndex() const { return _glycosidicn; }
     bool hasGlycosidicFrame() const { return _glycosidicc1 >= 0 && _glycosidicn >= 0; }
@@ -232,6 +274,7 @@ class ParticleProperty
 
   protected:
   private:
+    int _donorhydrogen = -1;
     float _mass;
     float _charge;
     int _electroncharge;
