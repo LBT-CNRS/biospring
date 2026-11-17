@@ -247,30 +247,9 @@ void SpringNetwork::dumpHydrogenBonds(const std::string & path, int step) const
 SpringNetwork::HydrogenBondParameters SpringNetwork::hydrogenBondParameters(size_t i, size_t j) const
 {
     const int gi = _particles[i].hydrogenBondGroup();
-    HydrogenBondParameters mp =
-        (gi > 0 && gi == _particles[j].hydrogenBondGroup() && static_cast<size_t>(gi) <= _hbgroups.size())
-            ? _hbgroups[static_cast<size_t>(gi) - 1]
-            : HydrogenBondParameters{_ff->getHydrogenBondWellDepth(), _ff->getHydrogenBondEquilibrium(),
-                                     _ff->getHydrogenBondWidth()};
-
-    // THE DESOLVATION COST, subtracted from the DEPTH and nowhere else: the
-    // shape of the well, its equilibrium and its width are untouched, so no
-    // gradient changes and every caller -- the force, the log, the candidate
-    // ranking and the core repulsion -- pays it through this one function. See
-    // configuration/Setting.hpp for the physics and the measured surfaces.
-    if (_config.hbond.desolvation > 0.0)
-    {
-        const float area = static_cast<float>(_config.hbond.desolvationarea);
-        const auto exposure = [&](size_t k) {
-            if (area <= 0.0f)
-                return 1.0f;
-            return std::min(1.0f, _particles[k].getSolventAccessibilitySurface() / area);
-        };
-        const float cost =
-            static_cast<float>(_config.hbond.desolvation) * (exposure(i) + exposure(j));
-        mp.welldepth = std::max(0.0f, mp.welldepth - cost);
-    }
-    return mp;
+    if (gi > 0 && gi == _particles[j].hydrogenBondGroup() && static_cast<size_t>(gi) <= _hbgroups.size())
+        return _hbgroups[static_cast<size_t>(gi) - 1];
+    return {_ff->getHydrogenBondWellDepth(), _ff->getHydrogenBondEquilibrium(), _ff->getHydrogenBondWidth()};
 }
 
 bool SpringNetwork::areHydrogenBonded(size_t a, size_t b) const
@@ -1337,29 +1316,6 @@ void SpringNetwork::initRun()
         {
             interactor->startInteractionThread();
         }
-    }
-
-    // THE DESOLVATION COST NEEDS A SURFACE, and the .nc's own column is zero in
-    // every example shipped -- only `--sasa --sasa-classifier biospring`
-    // computes one, the default classifier having no radius for an atom a .grp
-    // has renamed. Checked HERE: the interactors above are what fill the
-    // surfaces, and the first force evaluation below is what would read them.
-    // Fatal rather than a warning, because with every surface at zero the term
-    // reads the whole network as buried and does exactly nothing, in silence.
-    if (isHydrogenBondEnabled() && _config.hbond.desolvation > 0.0)
-    {
-        float maxsasa = 0.0f;
-        for (size_t i = 0; i < getNumberOfParticles(); ++i)
-            maxsasa = std::max(maxsasa, getParticle(i).getSolventAccessibilitySurface());
-        if (maxsasa <= 0.0f)
-            logging::die("hbond.desolvation is %g kJ.mol-1 but every particle's accessible surface is "
-                         "zero, so the term would read the whole network as buried and do nothing. Run "
-                         "with --sasa --sasa-classifier biospring, which is what computes one: the "
-                         "default classifier has no radius for an atom a .grp has renamed.",
-                         _config.hbond.desolvation);
-        logging::info("Desolvation: %g kJ.mol-1 per site fully exposed at %g A2, on surfaces reaching "
-                      "%.1f A2.",
-                      _config.hbond.desolvation, _config.hbond.desolvationarea, maxsasa);
     }
 
     // BAOAB opens each step with a half kick on the force left standing by the

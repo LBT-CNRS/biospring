@@ -3323,14 +3323,6 @@ void SpringNetworkOpenCL::_warnAboutTermsTheDeviceIgnores() const
 	if (isHydrogenBondEnabled() && !getHydrogenBondGroups().empty())
 		add("the hydrogen bond table's GROUPs (its Morse parameters are one set per network here)");
 	if (isRigidBodyEnabled())       add("rigidbody");
-	// The desolvation cost is a per-PAIR well depth, and the three hydrogen bond
-	// kernels take the depth as one scalar argument for the whole network: giving
-	// them the per-site surfaces means a buffer and an extra argument on each,
-	// and that code is not written. So the run CONTINUES at the undesolvated
-	// depth -- measured on 072, hydrogen bond energy -1313.66 kJ.mol-1 over 279
-	// bonds with the term requested, against -1314.13 over 279 without it, while
-	// the CPU shallows the same wells -- and this warning is the only sign of it.
-	if (_config.hbond.enable && _config.hbond.desolvation > 0.0) add("hbond.desolvation");
 	// The hydrogen bond itself is NOT on this list: biospring.cl carries the
 	// Morse well, the two-sided angular weight, the per-step re-pairing and the
 	// core repulsion.

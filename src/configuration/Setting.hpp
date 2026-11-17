@@ -715,71 +715,6 @@ class HydrogenBondSetting : public EnergySetting
     // neighbouring residues.
     std::string log;
 
-    // THE DESOLVATION COST, in kJ.mol-1 per fully exposed site. 0 is off.
-    //
-    // In water a polar site is ALREADY bonded -- to water -- so forming an
-    // internal bond means breaking those first, on both partners. The two terms
-    // nearly cancel, which is why a solvent-exposed hydrogen bond is worth about
-    // -6 kJ.mol-1 of enthalpy where a buried one reaches -25 (Nittinger et al.,
-    // 2021), while this model hands every polar pair within range the full well,
-    // 16.7 kJ.mol-1, for nothing. The Coulomb term already pays for water
-    // through its dielectric of 78; this one paid nothing at all.
-    //
-    //     De_eff = De - desolvation * (f_i + f_j),   floored at 0
-    //     f_i    = min(1, SASA_i / desolvationarea)
-    //
-    // so a buried pair keeps the whole well and a fully exposed one keeps
-    // De - 2*desolvation. The default VALUE, when switched on, is the one that
-    // lands an exposed pair on the measured -6: (16.7 - 6.0) / 2 = 5.35.
-    //
-    // IT NEEDS THE SURFACE, which only `--sasa --sasa-classifier biospring`
-    // computes; the .nc's own column is zero in every example shipped. Without
-    // it every site reads as buried and the term would do nothing in silence,
-    // so SpringNetwork::setup refuses that combination outright.
-    //
-    // WHY IT IS A DEPTH AND NOT A FACTOR. A multiplicative weight can only
-    // subtract, so it penalises every pair that is approaching and not yet
-    // ideal -- measured, that is what makes the isostericity reduction hurt
-    // formation. A shallower well is a well: nothing is punished for coming
-    // closer, the pair simply has less to gain.
-    //
-    // DEFAULT 0, AND THE MEASUREMENT SAYS LEAVE IT THERE. Measured 2026-11-17,
-    // 50 ps at 2 fs and 310 K on 072 with its hydrogen bond CONECT stripped and
-    // on 075's hairpin, this term buys nothing that is not downstream of its own
-    // definition, and on the protein it destroys real interactions.
-    //
-    //  - What improved was the share of the pairing energy landing on bonds the
-    //    structure's own hydrogens confirm, 66.9 -> 73.9 % on 072. That gain is
-    //    CIRCULAR: those reference sites have a median accessible surface of
-    //    0.0 A2 against 6.7 for the other polar sites, so the reference IS the
-    //    buried set and shallowing exposed wells raises its share by
-    //    construction.
-    //  - The bonds held tell the opposite story. Of 225 pairs held in at least
-    //    half the samples without the term, 47 are lost with it and 23 gained,
-    //    and 14 of the 47 are reference pairs: recall 82.1 -> 78.0 %.
-    //  - WHAT IT DESTROYS IS CHARGED. 36 of the 47 lost pairs carry at least one
-    //    formally charged group, worth 97.8 kJ.mol-1 per sample of the 118.1
-    //    lost, 8 of them charged-to-charged salt bridges. Asp46 OD2 - Phe52 N
-    //    went from -9.21 to -1.02, Arg3 NH1 - Glu115 O from -7.83 to -0.20. A
-    //    surface salt bridge is weakened by water, not abolished, and Coulomb at
-    //    epsilon = 78 already carries its charge part: the area is being charged
-    //    twice.
-    //  - And nothing moves. RMSD to the start after 50 ps: 2.283 A without,
-    //    2.234 A with (1.311 against 1.332 on the hairpin).
-    //
-    // So the form is wrong, not the magnitude: an area-weighted depth cannot
-    // tell a solvent-exposed site apart from one whose charge the electrostatics
-    // has already discounted. Replacing it needs a solvent model, not a tuned
-    // constant.
-    double desolvation;
-    // The surface, in A^2, at which a site counts as fully hydrated: the area one
-    // water of hydration covers. Measured consequence on 075's hairpin, whose
-    // SASA this build computes at 2510 A2 in total: the GNRA loop's documented
-    // sites sit at 0.0 A2 and pay nothing, the Watson-Crick edges at 4.7 and pay
-    // 0.47 each, while the 2'-OH that the pairing term drifts onto sits at 26.5
-    // and the phosphate oxygens at 35.2, both saturating at 1.
-    double desolvationarea;
-
     // THE DONOR'S OWN EXPLICIT HYDROGEN as its direction, where the topology
     // carries one. Every other form answers "where does the hydrogen point"
     // WITHOUT the hydrogen, and the error is measured: against 072's own
@@ -839,14 +774,12 @@ class HydrogenBondSetting : public EnergySetting
     double isostericitylambdawidth;
 
     HydrogenBondSetting(const std::string & name)
-        : EnergySetting(name), path(), log(), desolvation(0.0), desolvationarea(10.0), namedhydrogen(false),
-          isostericity(false),
+        : EnergySetting(name), path(), log(), namedhydrogen(false), isostericity(false),
           isostericitytwosided(false), isostericitydistance(10.46),
           isostericitylambda(54.9), isostericitydistancewidth(1.5), isostericitylambdawidth(18.0)
     {
         _parameterNames = {"enable",        "scale",           "cutoff",
                            "path",          "log",             "namedhydrogen",
-                           "desolvation",   "desolvationarea",
                            "isostericity",  "isostericitytwosided",
                            "isostericitydistance",             "isostericitylambda",
                            "isostericitydistancewidth",        "isostericitylambdawidth"};
@@ -860,10 +793,6 @@ class HydrogenBondSetting : public EnergySetting
             log = s;
         else if (param == "namedhydrogen")
             _parse_bool(namedhydrogen, s, param);
-        else if (param == "desolvation")
-            utils::string::from_string<decltype(desolvation)>(desolvation, s);
-        else if (param == "desolvationarea")
-            utils::string::from_string<decltype(desolvationarea)>(desolvationarea, s);
         else if (param == "isostericity")
             _parse_bool(isostericity, s, param);
         else if (param == "isostericitytwosided")
@@ -886,8 +815,6 @@ class HydrogenBondSetting : public EnergySetting
         _mspFormatter.print("path", path, os);
         _mspFormatter.print("log", log, os);
         _mspFormatter.print("namedhydrogen", namedhydrogen, os);
-        _mspFormatter.print("desolvation", desolvation, os);
-        _mspFormatter.print("desolvationarea", desolvationarea, os);
         _mspFormatter.print("isostericity", isostericity, os);
         _mspFormatter.print("isostericitytwosided", isostericitytwosided, os);
         _mspFormatter.print("isostericitydistance", isostericitydistance, os);
