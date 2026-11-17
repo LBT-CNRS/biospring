@@ -1412,29 +1412,21 @@ void buildHydrogenBondLadder(spn::SpringNetwork & network, configuration::Config
         // Deterministic jitter: an exactly periodic ladder makes every rung the
         // same comparison and hides anything that depends on the geometry.
         const float j = 0.12f * static_cast<float>((r * 2654435761u) % 7) - 0.36f;
-        return std::array<Vector3f, 7>{{
+        return std::array<Vector3f, 6>{{
             Vector3f(-1.4f, j, z),                     // 0 heavy neighbour, row A
             Vector3f(-1.9f, 1.3f + j, z + 0.1f),       // 1 plane atom, row A
             Vector3f(0.0f, j, z),                      // 2 the donor
             Vector3f(GAP + 1.4f, 0.3f - j, z),         // 3 heavy neighbour, row B
             Vector3f(GAP + 1.9f, -1.3f - j, z - 0.1f), // 4 plane atom, row B
             Vector3f(GAP, 0.3f - j, z),                // 5 the acceptor
-            // 6 the donor's hydrogen, used only by the explicit-hydrogen form:
-            // 0.97 A from the donor and tilted 30 degrees out of the ladder's
-            // plane, so the weight is strictly inside (0, 1) and the direction
-            // is one no reconstruction here can produce -- every other form
-            // builds its direction from atoms that all lie in that plane. The
-            // other four never look at it, and it carries no capacity, so it
-            // cannot be anyone's partner.
-            Vector3f(0.840f, j, z + 0.485f),
         }};
     };
     // Every particle first, then every spring: the network refuses a spring
     // before the particles it joins.
     for (unsigned r = 0; r < rungs; ++r)
     {
-        const std::array<Vector3f, 7> where = place(r);
-        for (unsigned k = 0; k < 7; ++k)
+        const std::array<Vector3f, 6> where = place(r);
+        for (unsigned k = 0; k < 6; ++k)
         {
             spn::Particle p;
             p.setPosition(where[k]);
@@ -1451,43 +1443,29 @@ void buildHydrogenBondLadder(spn::SpringNetwork & network, configuration::Config
             p.setEpsilon(0.5f);
             // Distinct residues throughout: the pairing rule skips a candidate
             // inside the site's own residue.
-            // The hydrogen shares its donor's residue, as a bonded hydrogen does;
-            // everything else gets its own, since the pairing rule skips a
-            // candidate inside the site's own residue.
-            p.setResId(static_cast<int>(7 * r + (k == 6 ? 2 : k)));
+            p.setResId(static_cast<int>(6 * r + k));
             network.addParticle(p);
         }
     }
     for (unsigned r = 0; r < rungs; ++r)
     {
-        const std::array<Vector3f, 7> where = place(r);
-        const unsigned b = 7 * r;
-        // The EXPLICIT HYDROGEN form is asked for by a mode this builder turns into
-        // something else: the particles keep mode NONE and the DONOR alone names
-        // b+1 as its hydrogen, so its direction runs 2 -> 1 instead of away from
-        // the bisector while the acceptor goes on reconstructing. Setting mode 4 on
-        // both would make the acceptor read its own antecedent as a hydrogen, which
-        // no table can ask for and this test must not invent.
-        const bool named_h = lobemode == spn::Particle::HBOND_LOBES_HYDROGEN;
-        const int mode = named_h ? spn::Particle::HBOND_LOBES_NONE : lobemode;
-        const bool lobes = mode != spn::Particle::HBOND_LOBES_NONE;
+        const std::array<Vector3f, 6> where = place(r);
+        const unsigned b = 6 * r;
+        const bool lobes = lobemode != spn::Particle::HBOND_LOBES_NONE;
         network.getParticle(b + 2).setDonorCapacity(lobes ? 2 : 1);
         network.getParticle(b + 2).setAntecedentIndex(static_cast<int>(b + 0));
         network.getParticle(b + 2).setAntecedentIndex2(static_cast<int>(b + 1));
-        network.getParticle(b + 2).setLobes(mode, lobeangle);
-        if (named_h)
-            network.getParticle(b + 2).setDonorHydrogenIndex(static_cast<int>(b + 6));
+        network.getParticle(b + 2).setLobes(lobemode, lobeangle);
         network.getParticle(b + 5).setAcceptorCapacity(lobes ? 2 : 1);
         network.getParticle(b + 5).setAntecedentIndex(static_cast<int>(b + 3));
         network.getParticle(b + 5).setAntecedentIndex2(static_cast<int>(b + 4));
-        network.getParticle(b + 5).setLobes(mode, lobeangle);
+        network.getParticle(b + 5).setLobes(lobemode, lobeangle);
             // k = 100 with mass 14: a period of 2.35 fs, so dt = 0.2 fs is twelve
         // steps per oscillation. At 2000 the period is 0.53 fs and dt = 0.5 sat
         // right on it -- the springs then rang at the edge of stability and the two
         // backends diverged eight times faster than the ladder moved, which made
         // any comparison past the first step meaningless.
     network.addSpring(b + 2, b + 0, (where[2] - where[0]).norm(), 100.0f);
-        network.addSpring(b + 2, b + 6, (where[2] - where[6]).norm(), 100.0f);
         network.addSpring(b + 2, b + 1, (where[2] - where[1]).norm(), 100.0f);
         network.addSpring(b + 5, b + 3, (where[5] - where[3]).norm(), 100.0f);
         network.addSpring(b + 5, b + 4, (where[5] - where[4]).norm(), 100.0f);
@@ -1502,9 +1480,6 @@ void buildHydrogenBondLadder(spn::SpringNetwork & network, configuration::Config
     config.viscosity.value = 0.3;
     config.hbond.enable = true;
     config.hbond.cutoff = 7.0;
-    // The ladder's fifth form names a hydrogen, and the setting is off by
-    // default; the other four do not look at it.
-    config.hbond.namedhydrogen = true;
     config.hbond.scale = 1.0;
     network.setup(config);
 }
@@ -1550,19 +1525,12 @@ TEST(SpringNetworkOpenCL, HydrogenBondsMatchTheCPUInEveryDirectionalForm)
     // geometry is where that scalar is largest and its floor can bind, which is the
     // place the two backends are most likely to disagree about it.
     struct Form { int mode; float angle; const char * name; };
-    //
-    // The EXPLICIT HYDROGEN is the fifth, and the one whose force carries the
-    // opposite SIGN on the atom its direction is built from -- the only form
-    // where that atom is reached BY the direction rather than away from it. A
-    // sign is exactly what two backends can disagree about while every energy,
-    // every weight and every bond count matches.
-    const Form forms[5] = {{spn::Particle::HBOND_LOBES_NONE, 62.0f, "bisector"},
+    const Form forms[4] = {{spn::Particle::HBOND_LOBES_NONE, 62.0f, "bisector"},
                            {spn::Particle::HBOND_LOBES_IN_PLANE, 62.0f, "lobes in plane"},
                            {spn::Particle::HBOND_LOBES_OUT_OF_PLANE, 30.0f, "lobes out of plane"},
-                           {spn::Particle::HBOND_LOBES_CONE, 71.5f, "cone"},
-                           {spn::Particle::HBOND_LOBES_HYDROGEN, 62.0f, "explicit hydrogen"}};
-    float energy[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
-    for (int pass = 0; pass < 5; ++pass)
+                           {spn::Particle::HBOND_LOBES_CONE, 71.5f, "cone"}};
+    float energy[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    for (int pass = 0; pass < 4; ++pass)
     {
         const Form form = forms[pass];
         const char * what = form.name;
@@ -1585,16 +1553,6 @@ TEST(SpringNetworkOpenCL, HydrogenBondsMatchTheCPUInEveryDirectionalForm)
         EXPECT_GT(cpu.getHydrogenBondCount(), RUNGS / 2)
             << what << ": the CPU holds almost no bond, so this comparison proves nothing";
         EXPECT_LT(cpu.getHydrogenBondEnergy(), -1.0f) << what << ": no energy at all";
-        // The EXPLICIT HYDROGEN form cannot be told from the bisector by the
-        // total -- both hold one bond per rung and the ladder relaxes until
-        // either weight approaches 1, which is the same reason the note above
-        // gives for dropping the old bound. What separates it is that it moves an
-        // atom no other form touches: the hydrogen's only spring starts AT its
-        // equilibrium, so any displacement of it is the angular force's doing and
-        // nothing else's. The parity check below then carries it to the device.
-        if (form.mode == spn::Particle::HBOND_LOBES_HYDROGEN)
-            EXPECT_GT((cpu.getParticle(6).getPosition() - before[6]).norm(), 0.05f)
-                << what << ": the hydrogen never moved, so the form is inert on the host";
         // That the term is doing DIRECTIONAL work, and not a distance-only Morse, is
         // asserted at the END of this test by the three forms disagreeing with each
         // other -- which a distance Morse could not do. It used to be asserted here
@@ -1746,7 +1704,6 @@ void buildIsostericLadder(spn::SpringNetwork & network, configuration::Configura
         network.getParticle(b + 5).setGlycosidicFrame(static_cast<int>(b + 8), static_cast<int>(b + 9));
 
         network.addSpring(b + 2, b + 0, (where[2] - where[0]).norm(), 100.0f);
-        network.addSpring(b + 2, b + 6, (where[2] - where[6]).norm(), 100.0f);
         network.addSpring(b + 2, b + 1, (where[2] - where[1]).norm(), 100.0f);
         network.addSpring(b + 5, b + 3, (where[5] - where[3]).norm(), 100.0f);
         network.addSpring(b + 5, b + 4, (where[5] - where[4]).norm(), 100.0f);

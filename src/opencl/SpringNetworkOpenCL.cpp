@@ -3165,13 +3165,7 @@ void SpringNetworkOpenCL::_uploadHydrogenBondTopology()
 		glycosidic[i].s[0] = p.glycosidicC1Index();
 		glycosidic[i].s[1] = p.glycosidicNIndex();
 		glycosidic[i].s[2] = _isBaseAtom(p) ? 1 : 0;
-		// The site's own explicit hydrogen, -1 when it names none. It rides in
-		// this int4's spare word rather than in a buffer of its own: both
-		// kernels that build a direction already receive this one, and the
-		// alternative was a ninth argument on each. The KERNEL still decides
-		// whether to use it, because the same particle takes it when it donates
-		// and not when it accepts -- see ParticleProperties::HBOND_LOBES_HYDROGEN.
-		glycosidic[i].s[3] = _config.hbond.namedhydrogen ? p.donorHydrogenIndex() : -1;
+		glycosidic[i].s[3] = -1;
 		resid[i] = static_cast<int>(p.getResId());
 		const auto inserted = chainindex.emplace(p.getChainName(), static_cast<int>(chainindex.size()));
 		chain[i] = inserted.first->second;

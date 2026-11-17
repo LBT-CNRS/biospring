@@ -1222,7 +1222,6 @@ inline bool biospring_hb_already_bonded(const __global uint * donoroffsets, cons
 #define BIOSPRING_HB_LOBES_IN_PLANE      1
 #define BIOSPRING_HB_LOBES_OUT_OF_PLANE  2
 #define BIOSPRING_HB_LOBES_CONE          3
-#define BIOSPRING_HB_LOBES_HYDROGEN      4
 // sin(1 degree): the floor on the cone form's sine, which bounds a 1/sin(theta)
 // derivative at eight times finer than the direction it differentiates is known.
 // The reason is in SpringNetwork.h, next to the host's own copy of this value.
@@ -1255,16 +1254,8 @@ typedef struct
 
 // `towards` is the unit vector from this site to its partner; it only matters
 // for a lobe site, where it decides which of the two lobes the bond uses.
-//
-// `donorh` is this site's own explicit hydrogen when it is the end that DONATES
-// and names one, and -1 otherwise -- for the accepting end, and for a site that
-// carries none. It is a parameter and not a per-particle lookup because the SAME
-// particle takes it in one role and not in the other, which no per-particle
-// buffer can express. The host packs it in glycosidic[i].w; see
-// ParticleProperties::HBOND_LOBES_HYDROGEN for why it is worth a mode.
 inline BiospringHBSite biospring_hb_site(const __global float4 * positions,
-                                         const __global int4 * antecedents, uint i, float3 towards,
-                                         int donorh)
+                                         const __global int4 * antecedents, uint i, float3 towards)
 	{
 	BiospringHBSite st;
 	st.valid = 0; st.lobes = BIOSPRING_HB_LOBES_NONE;
@@ -1273,33 +1264,12 @@ inline BiospringHBSite biospring_hb_site(const __global float4 * positions,
 	st.l1 = 0.0f; st.l2 = 0.0f; st.hlen = 0.0f; st.m = 0.0f; st.sigma = 0.0f;
 	st.lcos = 1.0f; st.lsin = 0.0f; st.conek = 0.0f;
 
-	float3 here = positions[i].xyz;
-
-	// THE EXPLICIT HYDROGEN, first and on its own: the direction runs self -> H
-	// and not away from an antecedent, so the force on that atom carries the
-	// opposite sign. The host's SpringNetwork::hydrogenBondSite has the text.
-	if (donorh >= 0)
-		{
-		st.ant1 = donorh;
-		st.ant2 = -1;
-		float3 u = positions[donorh].xyz - here;
-		st.l1 = length(u);
-		if (st.l1 <= 1e-6f)
-			return st;
-		st.e1 = u / st.l1;
-		st.hhat = st.e1;
-		st.hlen = 1.0f;
-		st.l2 = 0.0f;
-		st.lobes = BIOSPRING_HB_LOBES_HYDROGEN;
-		st.valid = 1;
-		return st;
-		}
-
 	int a1 = antecedents[i].x;
 	st.ant1 = a1;
 	st.ant2 = antecedents[i].y;
 	if (a1 < 0)
 		return st;
+	float3 here = positions[i].xyz;
 	float3 u1 = here - positions[a1].xyz;
 	st.l1 = length(u1);
 	if (st.l1 <= 1e-6f)
@@ -1404,13 +1374,6 @@ inline void biospring_hb_angular(BiospringHBSite st, float3 towards, float c, fl
 			*f2 = (t - st.e2 * dot(st.e2, t)) * (g / st.l2);
 		return;
 		}
-	// EXPLICIT HYDROGEN: the same expression with the opposite SIGN, because the
-	// direction is (H - self) where every other form is (self - a1).
-	if (st.lobes == BIOSPRING_HB_LOBES_HYDROGEN)
-		{
-		*f1 = (towards - st.hhat * c) * (-k / st.l1);
-		return;
-		}
 	// CONE FORM: the whole dependence goes through cos(theta), so the
 	// single-antecedent force is scaled by d(cos t)/d(cos theta).
 	if (st.lobes == BIOSPRING_HB_LOBES_CONE)
@@ -1441,9 +1404,9 @@ inline void biospring_hb_angular(BiospringHBSite st, float3 towards, float c, fl
 
 // Kept as a thin wrapper: the scoring kernel only wants the direction.
 inline bool biospring_hb_direction(const __global float4 * positions, const __global int4 * antecedents,
-                                   uint i, float3 towards, int donorh, float3 * outdir)
+                                   uint i, float3 towards, float3 * outdir)
 	{
-	BiospringHBSite st = biospring_hb_site(positions, antecedents, i, towards, donorh);
+	BiospringHBSite st = biospring_hb_site(positions, antecedents, i, towards);
 	if (!st.valid)
 		return false;
 	*outdir = st.hhat;
@@ -1615,6 +1578,7 @@ __kernel void hbondScore(const __global float4 * positions,
 	// On a LOBE site the direction depends on which candidate is being scored --
 	// the bond takes whichever of the two lobes fits it -- so it is recomputed
 	// inside the loop rather than hoisted out of it.
+	bool hashere = antecedents[tid].x >= 0;
 
 	int best = -1;
 	float beststrength = 0.0f;
@@ -1649,26 +1613,12 @@ __kernel void hbondScore(const __global float4 * positions,
 			continue;
 		float3 vhat = axis / dist;
 
-		// WHICH WAY ROUND, by the same rule hbondConfirm uses: tid donates when
-		// its own donor slot and j's acceptor slot are both free, otherwise j
-		// does. The two orientations gave the same number as long as a site had
-		// ONE direction whatever its role; a donor that NAMES its own hydrogen
-		// does not, and scoring a pair in the orientation it will not take ranks
-		// it on an energy the force will never apply. The host's
-		// _assignHydrogenBondPairs carries the same three lines.
-		//
-		// The donating end takes its own hydrogen; the accepting end does not,
-		// which is what the -1 says -- its lone pairs are in no file.
-		bool tid_donates = i_donor && biospring_hb_free_slot(acceptoroffsets, acceptorslots, j) >= 0;
-		uint di = tid_donates ? tid : (uint)j;
-		uint ai = tid_donates ? (uint)j : tid;
-		float3 dtoa = tid_donates ? vhat : -vhat;
 		float weight = 1.0f;
 		float3 dirhere, dirthere;
-		if (biospring_hb_direction(positions, antecedents, di, dtoa, glycosidic[di].w, &dirhere))
-			weight *= biospring_hbond_angular_factor(dot(dirhere, dtoa));
-		if (biospring_hb_direction(positions, antecedents, ai, -dtoa, -1, &dirthere))
-			weight *= biospring_hbond_angular_factor(dot(dirthere, -dtoa));
+		if (hashere && biospring_hb_direction(positions, antecedents, tid, vhat, &dirhere))
+			weight *= biospring_hbond_angular_factor(dot(dirhere, vhat));
+		if (biospring_hb_direction(positions, antecedents, j, -vhat, &dirthere))
+			weight *= biospring_hbond_angular_factor(dot(dirthere, -vhat));
 		// And the isostericity reduction, its value alone: a candidate has to
 		// be ranked on the energy the force will actually give it.
 		weight *= biospring_isostericity(positions, glycosidic, tid, (uint)j,
@@ -1889,8 +1839,8 @@ __kernel void hbondForce(const __global float4 * positions, volatile __global fl
 
 		// Each side's direction, from the shared builder, so the scoring kernel
 		// and the force cannot disagree about it.
-		BiospringHBSite sd = biospring_hb_site(positions, antecedents, tid, vhat, glycosidic[tid].w);
-		BiospringHBSite sa = biospring_hb_site(positions, antecedents, (uint)acceptor, -vhat, -1);
+		BiospringHBSite sd = biospring_hb_site(positions, antecedents, tid, vhat);
+		BiospringHBSite sa = biospring_hb_site(positions, antecedents, (uint)acceptor, -vhat);
 		// Which atoms the two angular gradients land on -- out of the SAME builder
 		// as the geometry, never read here a second time. See BiospringHBSite.
 		int d1i = sd.ant1, d2i = sd.ant2;

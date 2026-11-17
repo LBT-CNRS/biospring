@@ -715,19 +715,6 @@ class HydrogenBondSetting : public EnergySetting
     // neighbouring residues.
     std::string log;
 
-    // THE DONOR'S OWN EXPLICIT HYDROGEN as its direction, where the topology
-    // carries one. Every other form answers "where does the hydrogen point"
-    // WITHOUT the hydrogen, and the error is measured: against 072's own
-    // hydrogens the axis form is 72.5 degrees off in the median and the cone
-    // 21.9, with a ninth decile of 121.3. Naming it makes that error exactly
-    // zero by construction. See ParticleProperties::HBOND_LOBES_HYDROGEN.
-    //
-    // It changes nothing on a topology without hydrogens -- a coarse-grain
-    // network, a reduced model -- because there is then nothing to name, so the
-    // switch exists for the all-atom case and for measuring against the forms it
-    // replaces.
-    bool namedhydrogen;
-
     // The isostericity reduction, off by default. It multiplies the well by how
     // close the pair sits to the Watson-Crick geometry WITH RESPECT TO ITS OWN
     // BACKBONE -- the C1'-C1' distance and the two glycosidic angles -- which
@@ -774,13 +761,11 @@ class HydrogenBondSetting : public EnergySetting
     double isostericitylambdawidth;
 
     HydrogenBondSetting(const std::string & name)
-        : EnergySetting(name), path(), log(), namedhydrogen(false), isostericity(false),
-          isostericitytwosided(false), isostericitydistance(10.46),
+        : EnergySetting(name), path(), log(), isostericity(false), isostericitytwosided(false), isostericitydistance(10.46),
           isostericitylambda(54.9), isostericitydistancewidth(1.5), isostericitylambdawidth(18.0)
     {
         _parameterNames = {"enable",        "scale",           "cutoff",
-                           "path",          "log",             "namedhydrogen",
-                           "isostericity",  "isostericitytwosided",
+                           "path",          "log",             "isostericity",      "isostericitytwosided",
                            "isostericitydistance",             "isostericitylambda",
                            "isostericitydistancewidth",        "isostericitylambdawidth"};
     }
@@ -791,8 +776,6 @@ class HydrogenBondSetting : public EnergySetting
             path = s;
         else if (param == "log")
             log = s;
-        else if (param == "namedhydrogen")
-            _parse_bool(namedhydrogen, s, param);
         else if (param == "isostericity")
             _parse_bool(isostericity, s, param);
         else if (param == "isostericitytwosided")
@@ -814,7 +797,6 @@ class HydrogenBondSetting : public EnergySetting
         EnergySetting::print(os);
         _mspFormatter.print("path", path, os);
         _mspFormatter.print("log", log, os);
-        _mspFormatter.print("namedhydrogen", namedhydrogen, os);
         _mspFormatter.print("isostericity", isostericity, os);
         _mspFormatter.print("isostericitytwosided", isostericitytwosided, os);
         _mspFormatter.print("isostericitydistance", isostericitydistance, os);
