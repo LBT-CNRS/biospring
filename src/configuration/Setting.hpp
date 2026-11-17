@@ -742,6 +742,35 @@ class HydrogenBondSetting : public EnergySetting
     // ideal -- measured, that is what makes the isostericity reduction hurt
     // formation. A shallower well is a well: nothing is punished for coming
     // closer, the pair simply has less to gain.
+    //
+    // DEFAULT 0, AND THE MEASUREMENT SAYS LEAVE IT THERE. Measured 2026-11-17,
+    // 50 ps at 2 fs and 310 K on 072 with its hydrogen bond CONECT stripped and
+    // on 075's hairpin, this term buys nothing that is not downstream of its own
+    // definition, and on the protein it destroys real interactions.
+    //
+    //  - What improved was the share of the pairing energy landing on bonds the
+    //    structure's own hydrogens confirm, 66.9 -> 73.9 % on 072. That gain is
+    //    CIRCULAR: those reference sites have a median accessible surface of
+    //    0.0 A2 against 6.7 for the other polar sites, so the reference IS the
+    //    buried set and shallowing exposed wells raises its share by
+    //    construction.
+    //  - The bonds held tell the opposite story. Of 225 pairs held in at least
+    //    half the samples without the term, 47 are lost with it and 23 gained,
+    //    and 14 of the 47 are reference pairs: recall 82.1 -> 78.0 %.
+    //  - WHAT IT DESTROYS IS CHARGED. 36 of the 47 lost pairs carry at least one
+    //    formally charged group, worth 97.8 kJ.mol-1 per sample of the 118.1
+    //    lost, 8 of them charged-to-charged salt bridges. Asp46 OD2 - Phe52 N
+    //    went from -9.21 to -1.02, Arg3 NH1 - Glu115 O from -7.83 to -0.20. A
+    //    surface salt bridge is weakened by water, not abolished, and Coulomb at
+    //    epsilon = 78 already carries its charge part: the area is being charged
+    //    twice.
+    //  - And nothing moves. RMSD to the start after 50 ps: 2.283 A without,
+    //    2.234 A with (1.311 against 1.332 on the hairpin).
+    //
+    // So the form is wrong, not the magnitude: an area-weighted depth cannot
+    // tell a solvent-exposed site apart from one whose charge the electrostatics
+    // has already discounted. Replacing it needs a solvent model, not a tuned
+    // constant.
     double desolvation;
     // The surface, in A^2, at which a site counts as fully hydrated: the area one
     // water of hydration covers. Measured consequence on 075's hairpin, whose
