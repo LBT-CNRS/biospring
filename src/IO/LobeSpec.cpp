@@ -19,12 +19,10 @@ std::string parse_lobe_spec(const std::string & token, int & mode, float & angle
 
     std::string atom = token;
     const char marker = atom[0];
-    if (marker != '~' && marker != '^' && marker != '*')
+    if (marker != '~' && marker != '^')
         return atom; // a plain second antecedent, no lobes
 
-    mode = marker == '~' ? spn::Particle::HBOND_LOBES_IN_PLANE
-                         : (marker == '^' ? spn::Particle::HBOND_LOBES_OUT_OF_PLANE
-                                          : spn::Particle::HBOND_LOBES_CONE);
+    mode = marker == '~' ? spn::Particle::HBOND_LOBES_IN_PLANE : spn::Particle::HBOND_LOBES_OUT_OF_PLANE;
     atom = atom.substr(1);
 
     const size_t colon = atom.find(':');
@@ -39,22 +37,8 @@ std::string parse_lobe_spec(const std::string & token, int & mode, float & angle
         logging::die("%s: line %d: '^%s' needs an explicit angle, as '^%s:105' -- an out-of-plane "
                      "approach has no default",
                      reader, static_cast<int>(line_id), atom.c_str(), atom.c_str());
-    else if (marker == '*')
-        logging::die("%s: line %d: '*' needs an explicit angle, as '*:71.5' -- a rotating group's "
-                     "angle is its own X-O-H or X-N-H, and the four in this chemistry differ "
-                     "(hydroxyl 71.5, phenol 67.0, ammonium 70.5, thiol 84.0)",
-                     reader, static_cast<int>(line_id));
 
-    // The cone has no plane and therefore no plane atom: the azimuth is free, so
-    // the direction is read off the BOND instead of off a third position.
-    if (mode == spn::Particle::HBOND_LOBES_CONE)
-    {
-        if (!atom.empty())
-            logging::die("%s: line %d: '*%s' names an atom, which a cone has no use for -- write "
-                         "'*:ANGLE' alone, or '~%s:ANGLE' if the azimuth really is fixed by a plane",
-                         reader, static_cast<int>(line_id), atom.c_str(), atom.c_str());
-    }
-    else if (atom.empty())
+    if (atom.empty())
         logging::die("%s: line %d: '%c' names no plane atom", reader, static_cast<int>(line_id), marker);
     if (angle <= 0.0f || angle >= 180.0f)
         logging::die("%s: line %d: lobe angle %g is outside (0, 180)", reader, static_cast<int>(line_id),

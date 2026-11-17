@@ -19,45 +19,6 @@
 #
 #The classification is not invented here: it follows HBPLUS (McDonald &
 #Thornton) and Reduce/Probe, and the files it replaces carried it unchanged.
-#
-#THE 2'-OH DELIBERATELY HAS NO CONE, and the reason is measured.
-#
-#A rotating group -- a hydroxyl, a thiol, an ammonium -- can be declared '*:ANGLE'
-#so that its direction sweeps the CONE at ANGLE about its single heavy bond
-#instead of lying ON that bond, where no hydrogen can be. The protein table uses
-#it on five side chains. It was tried here on the 2'-OH, with AMBER's own
-#CT-OH-HO = 108.5 degrees complemented to 180, and it is NOT kept. The ceiling it
-#lifts is real: an on-axis direction caps a perfectly aimed hydroxyl donation at
-#cos^2(71.5) = 0.100, and 075's GNRA bond G 2'-OH -> A N7 -- reported in 86 % of
-#GNRA structures -- scored 0.060 for -0.90 kJ.mol-1 of a 16.7 kJ.mol-1 well,
-#while the reverse role A N6 -> G 2'-OH scored 0.655 and -8.27 because THAT
-#geometry runs along the axis. With the cone that bond reached -8.66 in 50 of 50
-#samples, which is the repair working.
-#
-#What refuses it is everything else the cone then does. Measured on 075's own
-#starting coordinates against its own HYDROGENS, which the topology carries:
-#
-#  - the direction barely improves: median error against the real O2'-H
-#    70.8 -> 59.5 degrees, where the same change on a protein gives 72.5 -> 21.9;
-#  - the energy error only changes SIGN: +3.32 kJ.mol-1 per bond too weak becomes
-#    -2.98 too strong, against the weight the real hydrogen's own direction gives;
-#  - justesse FALLS, 50.0 % to 40.0 % against a reference built with the
-#    hydrogens (H...A < 2.5 A, D-H...A > 120 degrees);
-#  - and of the -59.5 kJ.mol-1 it adds, -26.78 lands on two bonds whose hydrogen
-#    really does point there and -32.74 on EIGHT 2'-OH ... O4'(i+1) contacts whose
-#    hydrogen, in this structure, points elsewhere (H...A 3.2 to 4.7 A, angles 51
-#    to 128 degrees).
-#
-#The literature says the same: Auffinger and Westhof (JMB 274:54, 1997) give the
-#2'-OH three orientation domains -- toward O3', toward its own O4', and toward the
-#base -- and in an A-form helix it favours the BASE domain, with NMR 3J couplings
-#excluding significant occupation of the O4' domain.
-#
-#So the cone is right about WHERE a hydrogen can be and wrong in assuming the
-#rotor is already turned towards us. A 2'-OH in water is exactly the case where it
-#is not: it has ONE hydrogen, three domains to choose from, and nothing in this
-#model competes with the backbone for it -- there is no water here. The cone
-#belongs on this line the day that competition exists, and not before.
 
 A    rOP1   0 2 rP
 RA   rOP1   0 2 rP

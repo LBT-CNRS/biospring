@@ -180,7 +180,6 @@ void DonorAcceptorRuleReader::tagParticles(spn::SpringNetwork & spn) const
     unsigned nb_directed = 0;
     unsigned nb_missing_antecedent = 0;
     unsigned nb_bisector = 0;
-    unsigned nb_cone = 0;
     unsigned nb_lobes = 0;
 
     // (chain, residue id, atom name) -> particle index, so a rule's
@@ -265,16 +264,6 @@ void DonorAcceptorRuleReader::tagParticles(spn::SpringNetwork & spn) const
         }
         p.setAntecedentIndex(anc);
         ++nb_directed;
-
-        // The CONE form names no second atom at all -- its azimuth is free, so
-        // the direction is read off the bond -- which is why it is set before
-        // the resolution below and not by it.
-        if (entry.lobeMode == spn::Particle::HBOND_LOBES_CONE)
-        {
-            p.setLobes(entry.lobeMode, entry.lobeAngle);
-            ++nb_cone;
-            continue;
-        }
 
         // The second antecedent is optional and its absence is not an error:
         // a chain's first residue has no previous one, and the site simply
@@ -393,10 +382,8 @@ void DonorAcceptorRuleReader::tagParticles(spn::SpringNetwork & spn) const
 
     logging::info("Hydrogen bond tagging: %d donor(s), %d acceptor(s) among %d particles, %d with a resolved "
                   "antecedent (directional), %d of them with a bisector (two heavy neighbours, one direction), "
-                  "%d with two lobes (one heavy neighbour, two directions), %d with a cone (one heavy "
-                  "neighbour, a rotating group, every azimuth).",
-                  nb_donors, nb_acceptors, spn.getNumberOfParticles(), nb_directed, nb_bisector, nb_lobes,
-                  nb_cone);
+                  "%d with two lobes (one heavy neighbour, two directions).",
+                  nb_donors, nb_acceptors, spn.getNumberOfParticles(), nb_directed, nb_bisector, nb_lobes);
     if (nb_missing_antecedent > 0)
         logging::warning("DonorAcceptorRuleReader: %d particle(s) name an antecedent absent from their residue -- "
                          "left undirected (distance-only), not an error.",

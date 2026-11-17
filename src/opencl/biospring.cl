@@ -1221,11 +1221,6 @@ inline bool biospring_hb_already_bonded(const __global uint * donoroffsets, cons
 #define BIOSPRING_HB_LOBES_NONE          0
 #define BIOSPRING_HB_LOBES_IN_PLANE      1
 #define BIOSPRING_HB_LOBES_OUT_OF_PLANE  2
-#define BIOSPRING_HB_LOBES_CONE          3
-// sin(1 degree): the floor on the cone form's sine, which bounds a 1/sin(theta)
-// derivative at eight times finer than the direction it differentiates is known.
-// The reason is in SpringNetwork.h, next to the host's own copy of this value.
-#define BIOSPRING_HB_CONE_SIN_FLOOR      0.017452406f
 
 // One end of a hydrogen bond, and everything its angular gradient needs. Mirrors
 // SpringNetwork::HydrogenBondSite -- the two backends run two transcriptions of
@@ -1249,7 +1244,6 @@ typedef struct
 	float3 r;          // antecedent2 - antecedent1, lobe form
 	float m;           // the length shat was normalised by
 	float sigma;       // +1 or -1: which lobe won
-	float conek;       // d(cos t)/d(cos theta), cone form -- see SpringNetwork.h
 	} BiospringHBSite;
 
 // `towards` is the unit vector from this site to its partner; it only matters
@@ -1262,7 +1256,7 @@ inline BiospringHBSite biospring_hb_site(const __global float4 * positions,
 	st.hhat = (float3)(0.0f); st.e1 = (float3)(0.0f); st.e2 = (float3)(0.0f);
 	st.shat = (float3)(0.0f); st.r = (float3)(0.0f);
 	st.l1 = 0.0f; st.l2 = 0.0f; st.hlen = 0.0f; st.m = 0.0f; st.sigma = 0.0f;
-	st.lcos = 1.0f; st.lsin = 0.0f; st.conek = 0.0f;
+	st.lcos = 1.0f; st.lsin = 0.0f;
 
 	int a1 = antecedents[i].x;
 	st.ant1 = a1;
@@ -1278,38 +1272,6 @@ inline BiospringHBSite biospring_hb_site(const __global float4 * positions,
 	int a2 = antecedents[i].y;
 
 	int mode = antecedents[i].z;
-
-	// THE CONE: a rotating group, so no plane atom and no second antecedent. The
-	// azimuth is read off the bond; the host's SpringNetwork::hydrogenBondSite
-	// carries the algebra.
-	if (mode == BIOSPRING_HB_LOBES_CONE)
-		{
-		float a = ((float)antecedents[i].w) * 1.0e-3f * 0.01745329252f;
-		st.lcos = cos(a);
-		st.lsin = sin(a);
-		float sproj = dot(st.e1, towards);
-		float3 q = towards - st.e1 * sproj;
-		st.m = length(q);
-		st.lobes = mode;
-		st.sigma = 1.0f;
-		st.hlen = 1.0f;
-		st.l2 = 0.0f;
-		st.conek = st.lcos - st.lsin * sproj / fmax(st.m, BIOSPRING_HB_CONE_SIN_FLOOR);
-		if (st.m <= 1e-6f)
-			{
-			// On the axis: any perpendicular gives the same energy, chosen the
-			// same way the host chooses it so the two backends agree.
-			float3 axis = fabs(st.e1.x) < 0.9f ? (float3)(1.0f, 0.0f, 0.0f) : (float3)(0.0f, 1.0f, 0.0f);
-			float3 perp = cross(st.e1, axis);
-			st.shat = perp / length(perp);
-			}
-		else
-			st.shat = q / st.m;
-		st.hhat = st.e1 * st.lcos + st.shat * st.lsin;
-		st.valid = 1;
-		return st;
-		}
-
 	if (mode != BIOSPRING_HB_LOBES_NONE && a2 >= 0)
 		{
 		// The angle rides in .w as an integer number of MILLIDEGREES, so the int4
@@ -1372,14 +1334,6 @@ inline void biospring_hb_angular(BiospringHBSite st, float3 towards, float c, fl
 		*f1 = (t - st.e1 * dot(st.e1, t)) * (g / st.l1);
 		if (st.l2 > 1e-6f)
 			*f2 = (t - st.e2 * dot(st.e2, t)) * (g / st.l2);
-		return;
-		}
-	// CONE FORM: the whole dependence goes through cos(theta), so the
-	// single-antecedent force is scaled by d(cos t)/d(cos theta).
-	if (st.lobes == BIOSPRING_HB_LOBES_CONE)
-		{
-		float3 tc = towards - st.e1 * dot(st.e1, towards);
-		*f1 = tc * (k * st.conek / st.l1);
 		return;
 		}
 	float3 ta = (towards - st.e1 * dot(st.e1, towards)) / st.l1;

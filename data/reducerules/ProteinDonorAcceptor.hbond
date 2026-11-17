@@ -22,44 +22,6 @@
 #
 #The classification is not invented here: it follows HBPLUS (McDonald &
 #Thornton) and Reduce/Probe, and the files it replaces carried it unchanged.
-#
-#A ROTATING GROUP gets a CONE, written '*:ANGLE' in the last column. A hydroxyl,
-#a thiol and an ammonium have no plane: their hydrogen turns about the single
-#heavy bond, so the direction is not a vector but a cone, and the ANGLE is
-#AMBER's own X-O-H or X-N-H complemented to 180 -- 71.5 degrees from
-#CT-OH-HO = 108.5 (k = 460 kJ.mol-1.rad-2), 67.0 from CA-OH-HO = 113.0, 70.5
-#from CT-N3-H = 109.5, 84.0 from CT-SH-HS = 96.0.
-#
-#It serves BOTH roles of such a site, and that is not an approximation: on an
-#sp3 oxygen carrying one carbon and one hydrogen, the hydrogen AND the two lone
-#pairs all sit at about the same tetrahedral angle from the C->O axis, differing
-#only in azimuth -- which is exactly what a cone describes and what a single
-#on-axis direction got wrong for the donor and the acceptor at once.
-#
-#WHAT IT FIXES. Without it the direction was placed ON the axis, where no hydrogen
-#can be, so the best weight a perfectly aimed hydroxyl donation could score was
-#cos^2(71.5) = 0.100 -- the ceiling, not the optimum.
-#
-#MEASURED ON 072's OWN HYDROGENS, which the topology carries, so the
-#reconstruction is checked against the thing it reconstructs and not against a
-#proxy. Over the held bonds where one of these sites donates:
-#
-#                                 on the axis      with the cone
-#   error vs the real O-H/N-H      72.5 deg          21.9 deg      median
-#                                  83.0              138.7         worst
-#   energy error per bond         +6.23 kJ.mol-1     -2.21         vs the real H
-#
-#and against a reference built with the hydrogens (H...A < 2.5 A, D-H...A > 120
-#degrees, sprung pairs excluded): recall 84.0 % -> 90.0 %, and 70.6 % of the
-#energy the change adds lands on those reference bonds. The angles above are also
-#the structure's own, which is not a given: measured here at 69.5 +/- 8.0 degrees
-#on LYS NZ, 70.9 +/- 3.2 on SER OG, 74.3 +/- 7.5 on THR OG1 against the 70.5,
-#71.5 and 71.5 the table declares.
-#
-#The worst case is WORSE than the axis, and structurally so: when the real rotamer
-#points elsewhere, aiming at the partner lands up to 2 x ANGLE = 143 degrees away.
-#That is why this form is NOT on the RNA 2'-OH, where the same measurement refuses
-#it -- see the head of RNADonorAcceptor.hbond for the figures.
 
 ACE  XO    0 2 XC
 
@@ -84,7 +46,7 @@ ASP  DOD2  0 2 DCG
 
 CYS  CN    1 0 CCA -C
 CYS  CO    0 2 CC
-CYS  CSG   1 1 CCB   *:84.0
+CYS  CSG   1 1 CCB
 
 GLN  QN    1 0 QCA -C
 GLN  QO    0 2 QC
@@ -112,7 +74,7 @@ LEU  LO    0 2 LC
 
 LYS  KN    1 0 KCA -C
 LYS  KO    0 2 KC
-LYS  KNZ   3 0 KCE   *:70.5
+LYS  KNZ   3 0 KCE
 
 MET  MN    1 0 MCA -C
 MET  MO    0 2 MC
@@ -126,11 +88,11 @@ PRO  PO    0 2 PC
 
 SER  SN    1 0 SCA -C
 SER  SO    0 2 SC
-SER  SOG   1 2 SCB   *:71.5
+SER  SOG   1 2 SCB
 
 THR  TN    1 0 TCA -C
 THR  TO    0 2 TC
-THR  TOG1  1 2 TCB   *:71.5
+THR  TOG1  1 2 TCB
 
 TRP  WN    1 0 WCA -C
 TRP  WO    0 2 WC
@@ -138,7 +100,7 @@ TRP  WNE1  1 0 WCD1
 
 TYR  YN    1 0 YCA -C
 TYR  YO    0 2 YC
-TYR  YOH   1 2 YCZ   *:67.0
+TYR  YOH   1 2 YCZ
 
 VAL  VN    1 0 VCA -C
 VAL  VO    0 2 VC
