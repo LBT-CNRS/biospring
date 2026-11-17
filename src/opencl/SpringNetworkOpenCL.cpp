@@ -3324,24 +3324,23 @@ void SpringNetworkOpenCL::_warnAboutTermsTheDeviceIgnores() const
 		add("the hydrogen bond table's GROUPs (its Morse parameters are one set per network here)");
 	if (isRigidBodyEnabled())       add("rigidbody");
 	// The desolvation cost is a per-PAIR well depth, and the three hydrogen bond
-	// kernels take the depth as a scalar argument: giving it the per-site
-	// surfaces means a buffer and an extra argument on each. Refused rather than
-	// silently ignored until the measurement says it is worth that.
+	// kernels take the depth as one scalar argument for the whole network: giving
+	// them the per-site surfaces means a buffer and an extra argument on each,
+	// and that code is not written. So the run CONTINUES at the undesolvated
+	// depth -- measured on 072, hydrogen bond energy -1313.66 kJ.mol-1 over 279
+	// bonds with the term requested, against -1314.13 over 279 without it, while
+	// the CPU shallows the same wells -- and this warning is the only sign of it.
 	if (_config.hbond.enable && _config.hbond.desolvation > 0.0) add("hbond.desolvation");
-	// biospring.cl has no hydrogen bond code at all: not the Morse well, not
-	// the two-sided angular weight, not the per-step re-pairing. A .msp with
-	// hbond.enable = 1 run through --opencl is therefore a DIFFERENT model,
-	// and was silently so until this line -- the very thing this warning was
-	// written to stop.
-	// hbond is no longer listed: biospring.cl now carries the Morse well, the
-	// two-sided angular weight, the per-step re-pairing AND the core
-	// repulsion.
+	// The hydrogen bond itself is NOT on this list: biospring.cl carries the
+	// Morse well, the two-sided angular weight, the per-step re-pairing and the
+	// core repulsion.
 
 	if (!ignored.empty())
 		biospring::logging::warning(
 		    "OpenCL backend: %s enabled in the configuration but NOT evaluated on the device -- "
-		    "it computes springs, steric, Coulomb, hydrophobicity, damping, external forces and "
-		    "the integration, nothing else. The reported energies cover only what it evaluated.",
+		    "it computes springs, torsions, steric, Coulomb, the hydrogen bond with its pairing and "
+		    "core repulsion, hydrophobicity, a flat IMPALA membrane, damping, external forces and the "
+		    "integration. The reported energies cover only what it evaluated.",
 		    ignored.c_str());
 	}
 
