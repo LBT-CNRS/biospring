@@ -28,6 +28,8 @@ class Configuration
     // real once the hbond term above has held its two ends in the attack
     // conformation. See PeptideBondSetting.
     PeptideBondSetting peptidebond;
+    // The motor's stroke: see spn/PowerStroke.h.
+    PowerStrokeSetting powerstroke;
     ElectrostaticSetting electrostatic;
     ImpalaSetting imp;
     InsertionVectorSetting ivector;
@@ -80,7 +82,7 @@ class Configuration
 
     Configuration()
         : sim("simulation"), steric("steric"), spring("spring"), hydrophobicity("hydrophobicity"), hbond("hbond"),
-          peptidebond("peptidebond"), electrostatic("coulomb"), imp("impala"), ivector("insertionvector"), viscosity("viscosity"), thermostat("thermostat"), scale14("scale14"),
+          peptidebond("peptidebond"), powerstroke("powerstroke"), electrostatic("coulomb"), imp("impala"), ivector("insertionvector"), viscosity("viscosity"), thermostat("thermostat"), scale14("scale14"),
           pdbtraj("pdbtrajectory"), xtctraj("xtctrajectory"), csvsample("csvsampling"),
           electrostaticgrid("electrostaticgrid"), densitygrid("densitygrid"), probe("probe"),
           rigidbody("rigidbody"), dihedralphi("dihedralphi"), dihedralpsi("dihedralpsi"),
@@ -94,6 +96,7 @@ class Configuration
         _register(hydrophobicity);
         _register(hbond);
         _register(peptidebond);
+        _register(powerstroke);
         _register(electrostatic);
         _register(imp);
         _register(ivector);
@@ -130,6 +133,7 @@ class Configuration
         hbond.print();
         os << "\n";
         peptidebond.print();
+        powerstroke.print();
         os << "\n";
         electrostatic.print();
         os << "\n";
@@ -236,6 +240,8 @@ class Configuration
             hbond.setFromString(name, value);
         else if (group == peptidebond.name)
             peptidebond.setFromString(name, value);
+        else if (group == powerstroke.name)
+            powerstroke.setFromString(name, value);
         else if (group == electrostatic.name)
             electrostatic.setFromString(name, value);
         else if (group == imp.name)
@@ -335,6 +341,8 @@ inline Configuration defaultConfiguration()
 
     // Off, and with no rules path: forming a covalent bond is never something
     // an .msp should start doing because it was upgraded.
+    config.powerstroke.enable = false;
+    config.powerstroke.path = "";
     config.peptidebond.enable = false;
     config.peptidebond.path = "";
     config.peptidebond.sites = "";
