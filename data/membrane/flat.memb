@@ -1,0 +1,23 @@
+# The single flat bilayer BioSpring has always had, written down.
+#
+# This is what an empty impala.path falls back to, and the file exists so that
+# the geometry can be stated instead of assumed. Nothing here changes a
+# simulation: it is pinned against the compiled default over 40000 points by
+# src/tests/regression/test-analytic-membrane.cpp.
+#
+# F's zero set IS the mid-surface, so `z` puts it on the z = 0 plane with its
+# normal along +z. z0 is where the profile crosses zero, so the slab the term
+# models is |z| < 15.75 A, 31.5 A thick.
+#
+# Because the membrane sits at z = 0 and nothing moves it, it is the STRUCTURE
+# that gets placed -- which is what the *_in_membrane.pdb inputs of the IMPALA
+# examples are. A membrane elsewhere is one line: F = z - 40.0.
+#
+# z0 = 15.75 A, alpha = 1.99 A-1 and alip = -0.018 kJ.mol-1.A-2 are IMPALA's
+# published values: Ducarme, Rahman & Brasseur, Proteins 30:357 (1998). A 2025
+# re-implementation reports that the equations in IMPALA's early papers differ
+# between them without justification, so if you move these, say here which
+# paper you took them from.
+MEMBRANE flat
+  F  = z
+  z0 = 15.75

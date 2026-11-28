@@ -1,0 +1,43 @@
+# The Escherichia coli envelope as measured on the R388 T4SS, state 1.
+#
+# Two membranes, composed by the nearest mid-surface. They are 211 A apart,
+# five times the 39.8 A their interfacial bands need to be disjoint, so the
+# periplasm between them is bulk water once and not twice.
+#
+# THE INNER MEMBRANE IS NOT A PLANE. Its lipid belt -- the slice of exposed
+# surface carrying no ARG/LYS/ASP/GLU -- rises with the radius at
+# +0.42 A/A (Pearson +0.925), and the fit of that belt is
+#
+#     h(r) = +2.4 - 46.0*exp(-(r/73.7)^2) A,   residual rms 3.78 A
+#
+# which is the F below, with 73.7^2 = 5431.69 written out. Independent check:
+# the transmembrane helices located by a Kyte-Doolittle window on the SEQUENCE
+# fall on this curve -- VirB3 at +0.5 A, extended VirB2 at -1.7, VirB2 at -0.5.
+# Only VirB8 sits 9.9 A off, and it is a tilted helix sheltered by the legs of
+# the arches.
+#
+# AND IT IS THINNER THAN IMPALA'S DEFAULT. That belt is 24 A thick at the
+# median, so z0 = 12.00 A and not 15.75. The difference is not cosmetic: at
+# 13 A from the mid-plane it is worth 7.4 kJ.mol-1 on one exposed carbon --
+# about 3 RT -- and it changes the SIGN of the term there.
+#
+# newton is left at its default of 1. At 0 passes the force is not the gradient
+# of the energy on this surface: 4.6 % of the peak force, measured.
+MEMBRANE inner
+  F  = z - 2.4 + 46.0*exp(-(x*x + y*y)/5431.69)
+  z0 = 12.00
+
+# THE OUTER MEMBRANE IS A CONVENTION, and says so. None of the three proteins
+# of the outer complex yields a hydrophobic window: VirB7 is a lipoprotein,
+# VirB9 is periplasmic, and VirB10 crosses through an ALPHA-helical barrel that
+# a sequence window cannot see. So the leaflet is placed at VirB10's measured
+# summit, +227 A, minus IMPALA's own half thickness, putting the mid-plane at
+# +211.2 A -- where VirB7's belt, median +217 A, falls.
+#
+# z0 is left at the published 15.75 A. A Gram-negative outer membrane is
+# strongly asymmetric, LPS outside and phospholipid inside, and this model has
+# no asymmetry: both leaflets get the same half thickness. Fixing that needs a
+# sourced LPS figure, not a guess.
+MEMBRANE outer
+  F  = z - 211.2
+  z0 = 15.75

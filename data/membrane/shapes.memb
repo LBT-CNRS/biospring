@@ -1,0 +1,35 @@
+# Every shape an implicit-membrane code usually hard-codes, as one formula
+# each. Not meant to be loaded as it stands -- these are five membranes on one
+# system, which is legal but not a model of anything. Copy the line you want.
+#
+# The rule for all of them: write F DISTANCE-LIKE, so that |grad F| = 1 on the
+# surface. Then d = F/|grad F| is the real signed distance and not an estimate.
+# `sqrt(x*x+y*y+z*z) - 100` is right; `x*x+y*y+z*z - 10000` is the same surface
+# and the wrong distance, short by delta/(2R) -- 1.24 A at the headgroups of a
+# 100 A vesicle. `newton = 2` recovers most of that if you must write the
+# second form.
+
+# A plane through the origin, normal +z. The membrane BioSpring defaults to.
+MEMBRANE plane
+  F  = z
+
+# A tilted plane 50 A out along its own normal. The coefficients are a UNIT
+# vector, which is what makes |grad F| = 1.
+MEMBRANE tilted
+  F  = 0.6*x + 0.8*z - 50.0
+
+# A vesicle: a sphere of radius 200 A about the origin. d > 0 outside.
+MEMBRANE vesicle
+  F  = sqrt(x*x + y*y + z*z) - 200.0
+
+# A tube of radius 100 A whose axis is the y axis through z = 300. This is the
+# shape the old MDDriver-only "tube curvature" could make, and the only one.
+MEMBRANE tube
+  F  = sqrt(x*x + (z - 300.0)*(z - 300.0)) - 100.0
+
+# A funnel: a Gaussian well of depth 46 A and width 73.7 A about the z axis.
+# The measured shape of the T4SS inner membrane -- see ecoli_envelope.memb for
+# where the numbers come from and why z0 is 12 A there.
+MEMBRANE funnel
+  F  = z - 2.4 + 46.0*exp(-(x*x + y*y)/5431.69)
+  z0 = 12.00

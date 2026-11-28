@@ -625,6 +625,82 @@ Particles with their transfer energies preconfigured via pdb2spn (using the forc
 * **impala.scale = 1.0** *(dimensionless factor, float)* Multiplier applied to IMPALA forces
 (particle transfer energies, in kJ.mol-1, come from the .ff file, see pdb2spn's forcefield/reducerule
 options).
+* **impala.path = ""** *(string)* A `.memb` file of analytic implicit membranes. Empty keeps the
+single **flat** membrane BioSpring has always had -- mid-plane `z = 0`, normal `+z`,
+`z0 = 15.75 A` -- and biospring **warns** which geometry it fell back to, because the term's name
+does not tell you where the bilayer is. Every `.msp` written before this key therefore reads the
+same; the warning is the only new output.
+
+### The `.memb` file: a membrane is a formula, not a shape
+
+A membrane is declared by **one scalar expression** of `x`, `y` and `z` in angstrom, whose zero
+set **is** the bilayer mid-surface. The term takes everything geometric from it:
+
+    d = F / |grad F|          n = grad F / |grad F|
+
+so `|grad F|` carries the slope correction for any surface, and `F` and `2F` are the same
+membrane -- only the zero set matters. `grad F` comes from forward-mode differentiation in the
+**same pass** as `F`, so one `exp` serves the value and all three partials.
+
+One record per membrane, opened by a `MEMBRANE` line and filled by `key = value` lines:
+
+    MEMBRANE inner
+      F  = z - 2.4 + 46.0*exp(-(x*x + y*y)/5431.69)
+      z0 = 12.0
+
+    MEMBRANE outer
+      F  = z - 211.2
+      z0 = 15.75
+
+| key | default | unit | meaning |
+|---|---|---|---|
+| `F` | *required* | A | its zero set is the mid-surface |
+| `z0` | 15.75 | A | half thickness: where the profile crosses zero, so the slab is `2*z0` thick |
+| `alpha` | 1.99 | A-1 | interface steepness |
+| `alip` | -0.018 | kJ.mol-1.A-2 | the lipid perturbation term |
+| `newton` | 1 | passes | refinement passes on the distance, 0 to 4 |
+
+The three numeric defaults are IMPALA's published values (Ducarme, Rahman & Brasseur, *Proteins*
+**30**:357, 1998) and are the same constants the flat membrane uses. So a file holding only
+
+    MEMBRANE flat
+      F = z
+
+is exactly the membrane BioSpring has always had, pinned by
+`src/tests/regression/test-analytic-membrane.cpp` over 40000 points.
+
+**Operators**: `+ - * /`, unary `-`, and `^` with a **numeric literal** exponent. **Functions**:
+`exp`, `log`, `sqrt`, `abs`, `sin`, `cos`, `tanh`, `min(a,b)`, `max(a,b)`. **Constants**: `pi`.
+A `#` anywhere starts a comment.
+
+**Write `F` distance-like.** `d = F/|grad F|` is exact where `|grad F| = 1` on the surface and
+first order otherwise: write `sqrt(x*x+y*y+z*z) - 100`, not `x*x+y*y+z*z - 10000`. The second has
+`|grad F| = 2r` and is short by `delta/(2R)` -- 1.24 A at the headgroups of a 100 A vesicle.
+
+**Keep `newton` at 1 or more.** At 0 passes the force is **not** the gradient of the energy:
+`grad(F/|grad F|) = n + F*grad(1/|grad F|)`, and the second term is `d` times how fast the slope
+changes. Measured on the funnel above, worst mismatch against a central difference of BioSpring's
+own energy, as a fraction of the peak force: **4.6 % at 0 passes, 0.66 % at 1, 0.108 % at 2**.
+Each pass costs one more evaluation of `F`.
+
+**Several membranes compose by the nearest mid-surface**, never by summing their profiles the way
+`impala`'s old MDDriver-only double membrane does. A sum gives `C = +1.0` in bulk water instead of
+`+0.5`, and is a correct force field only where the mid-surfaces are more than **39.8 A** apart --
+which is where the interfacial bands, `|d|` in `[z0-4.2, z0+4.2] A`, stop overlapping. For the
+T4SS envelope above the two are 211 A apart, so both conventions would have agreed; for one curved
+membrane built out of patches they do not.
+
+**`min` and `max` are allowed and are a hazard**: they put a gradient kink wherever the formula
+says, including through a headgroup region, and a discontinuity in a force tears a molecule. The
+seam of a nearest-of-two *composition* is safe by contrast -- it lies in bulk water, where `C'` is
+`4e-4 A-1` against a peak of `0.4975`.
+
+**The OpenCL backend does not evaluate formulas.** The rules at the top of
+`src/forcefield/shared/imp_shared.h` forbid the pointer parameters a bytecode machine needs, so the
+geometry stayed on the host. A `--opencl` run with `impala.path` set skips the term and names it in
+the ignored-terms list, exactly as it already does for a curved membrane.
+
+Ready-made files live in `data/membrane/`.
 ---
 * **insertionvector.enable = 0** *(boolean)* Enable Insertion Vector.
 * **insertionvector.vector = 0 0** *(int int)* Set the IDs of the two particles defining the insertion vector.
