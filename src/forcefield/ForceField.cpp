@@ -1,4 +1,5 @@
 #include "ForceField.h"
+#include "forcefield/membrane/MembraneSet.h"
 #include "constants.hpp"
 #include "energy.hpp"
 
@@ -31,6 +32,11 @@ float ForceField::computeStericForceModule(float, float, float, float, float) co
 // ======================================================================================
 // IMP energy and force.
 
+/// True when a .memb file gave this force field analytic membranes. The flat
+/// single membrane is what an empty impala.path means, so this is also the
+/// test for "the geometry came from a file rather than from the defaults".
+bool ForceField::hasAnalyticMembranes() const { return _membranes != nullptr && !_membranes->empty(); }
+
 /// @brief Compute IMPALA energy (double membrane version).
 /// @link https://doi.org/10.3390/membranes13030362
 /// @details See @ref imp_energy function for more informations.
@@ -43,6 +49,13 @@ float ForceField::computeStericForceModule(float, float, float, float, float) co
 /// @return Return IMPALA energy of the particle in kJ.mol-1
 float ForceField::computeIMPEnergy(float x, float y, float z, float surface, float transfer) const
 {
+    // The analytic membranes a .memb file declared, when it declared any.
+    // They compose by the NEAREST mid-surface and each carries its own z0,
+    // alpha and alip, so the four offset/curvature parameters below play no
+    // part at all -- see ForceField::getMembranes.
+    if (hasAnalyticMembranes())
+        return _impscale * _membranes->energy(x, y, z, surface, transfer);
+
     return _impscale * imp_energy(x, y, z, 
                                   surface, transfer, 
                                   _impuppermebraneoffset, _implowermembraneoffset, 
@@ -61,6 +74,14 @@ float ForceField::computeIMPEnergy(float x, float y, float z, float surface, flo
 /// @return IMPALA force vector of the particle in Da.A.fs-2
 Vector3f ForceField::computeIMPForceVector(float x, float y, float z, float surface, float transfer) const
 {
+    // MembraneSet::forceVector ALREADY carries the minus of -dE/dd and the
+    // kJ.mol-1.A-1 -> Da.A.fs-2 conversion, which is why this branch does not
+    // negate what it gets and the one below does. Said out loud because a sign
+    // lost here is a membrane that EXPELS what it should hold, and the run
+    // still looks perfectly healthy.
+    if (hasAnalyticMembranes())
+        return _membranes->forceVector(x, y, z, surface, transfer) * _impscale;
+
     return -imp_force_vector(x, y, z,
                              surface, transfer,
                              _impuppermebraneoffset, _implowermembraneoffset, 

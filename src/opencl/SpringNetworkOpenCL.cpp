@@ -3241,7 +3241,9 @@ void SpringNetworkOpenCL::_warnAboutTermsTheDeviceIgnores() const
 	};
 	// Evaluated now, except in the two cases the kernel does not cover.
 	if (isIMPEnabled() && !_membraneIsFlat())
-		add("impala (the membrane is curved or doubled: a different model)");
+		add(getForceField()->hasAnalyticMembranes()
+		        ? "impala (analytic membranes from impala.path are evaluated on the HOST only)"
+		        : "impala (the membrane is curved or doubled: a different model)");
 	if (isInsertionVectorEnabled()) add("insertionvector");
 	// The kernels take the Morse's three parameters as scalar arguments, one set
 	// for the whole network, so a table that declares GROUPs is read on the host
@@ -3740,6 +3742,14 @@ void SpringNetworkOpenCL::_refreshSurfacesIfChanged()
 bool SpringNetworkOpenCL::_membraneIsFlat() const
 	{
 	const biospring::forcefield::ForceField * ff = getForceField();
+	// Analytic membranes from a .memb file are NOT this kernel's model either.
+	// The kernel is a sigmoid in z; a formula is a bytecode machine with a
+	// per-particle stack, and the rules at the top of shared/imp_shared.h
+	// forbid the pointer parameters one needs, so the geometry stayed on the
+	// host. Same answer as for a curved membrane: do not approximate a model
+	// this kernel is not -- skip it, and say so in the ignored-terms list.
+	if (ff->hasAnalyticMembranes())
+		return false;
 	return ff->getImpDoubleMembraneUpperMembOffset() == 0.0f &&
 	       ff->getImpDoubleMembraneLowerMembOffset() == 0.0f &&
 	       ff->getImpDoubleMembraneUpperMembTubeCurv() == 0.0f &&

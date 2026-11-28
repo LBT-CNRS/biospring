@@ -14,6 +14,7 @@ set(TEST_MODULES
     dihedral-scale
     offgrid-force
     impala-law
+    analytic-membrane
 )
 
 foreach(MODULE ${TEST_CLI_MODULES})

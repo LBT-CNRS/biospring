@@ -371,6 +371,7 @@ inline Configuration defaultConfiguration()
 
     config.imp.enable = false;
     config.imp.scale = 1.0;
+    config.imp.path = "";
 
     // Deliberately true, unlike every setting above: these only gate
     // springs that -dihedral* already decided to build (see

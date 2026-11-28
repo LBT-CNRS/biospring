@@ -15,6 +15,8 @@
 #include "forcefield/ForceFieldElectrostaticCoulombAndStericLennardJones_8_6Zacharias.h"
 #include "forcefield/ForceFieldElectrostaticCoulombAndStericLinear.h"
 
+#include "IO/MembraneReader.h"
+#include "forcefield/energy/imp.hpp"
 #include "IO/CSVSampleWriter.h"
 #include "IO/OpenDXReader.h"
 #include "IO/PDBTrajectoryWriter.h"
@@ -1733,6 +1735,7 @@ void SpringNetwork::setup(const configuration::Configuration & conf)
     // After the hydrogen bond term, whose out-of-plane lobe sites are what
     // brings a nucleophile into the attack conformation this then acts on.
     _peptidebond.setup(*this, conf.peptidebond);
+    _setupMembranes();
     _setupDensityGrid();
     _setupInsertionVector();
     _setupTrajectories();
@@ -1974,6 +1977,49 @@ void SpringNetwork::_setupElectrostatic()
             _excludeProbeFromNeighborSearch(*_nsearch.electrostatic);
         }
     }
+}
+
+void SpringNetwork::_setupMembranes()
+{
+    _membranes.clear();
+    _ff->setMembranes(nullptr);
+
+    if (!isIMPEnabled())
+    {
+        // A file named by a .msp that does not switch the term on would be
+        // read and never used. That is worth a line: it is exactly the shape
+        // of a run someone believes has a membrane and does not.
+        if (!_config.imp.path.empty())
+            logging::warning("impala.path names '%s' but impala.enable = 0: the file is NOT read and no membrane "
+                             "is created.",
+                             _config.imp.path.c_str());
+        return;
+    }
+
+    if (_config.imp.path.empty())
+    {
+        // THE FALLBACK, ANNOUNCED. Every .msp written before impala.path
+        // existed arrives here and must keep behaving exactly as it did, so
+        // this is a warning and not an error. But a default geometry that
+        // says nothing is how a result comes to be reported against a
+        // membrane nobody chose: the term's name does not tell you where the
+        // bilayer is, and this does.
+        logging::warning("impala.enable = 1 with no impala.path: using the single FLAT membrane -- mid-plane "
+                         "z = 0, normal +z, z0 = %.2f A, alpha = %.2f A-1, alip = %.3f kJ.mol-1.A-2. That is what "
+                         "BioSpring has always done, and it is the STRUCTURE that gets placed, not the membrane. "
+                         "To declare it explicitly, write a .memb file holding: MEMBRANE flat / F = z",
+                         static_cast<double>(biospring::forcefield::Z0),
+                         static_cast<double>(biospring::forcefield::ALPHA),
+                         static_cast<double>(biospring::forcefield::ALIP));
+        return;
+    }
+
+    logging::info("Reading analytic implicit membranes from '%s'", _config.imp.path.c_str());
+    biospring::io::MembraneReader reader(_config.imp.path);
+    reader.read();
+    _membranes = reader.membranes();
+    _membranes.describe();
+    _ff->setMembranes(&_membranes);
 }
 
 void SpringNetwork::_setupDensityGrid()

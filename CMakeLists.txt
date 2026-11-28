@@ -173,6 +173,8 @@ set(BIOSPRING_CORE_SOURCES
     src/cli/argparse.cpp
     src/configuration/SafeConfigurationReader.cpp
     src/forcefield/ForceField.cpp
+    src/forcefield/membrane/Expression.cpp
+    src/forcefield/membrane/MembraneSet.cpp
     src/grid/GridCoordinatesSystem.cpp
     src/grid/PotentialGrid.cpp
     src/reduce/Reducer.cpp
@@ -183,6 +185,7 @@ set(BIOSPRING_CORE_SOURCES
     src/IO/DonorAcceptorRuleReader.cpp
     src/IO/ForceFieldReader.cpp
     src/IO/LobeSpec.cpp
+    src/IO/MembraneReader.cpp
     src/IO/NetCDFReader.cpp
     src/IO/NetCDFWriter.cpp
     src/IO/OpenDXReader.cpp

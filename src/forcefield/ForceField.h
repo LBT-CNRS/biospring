@@ -16,6 +16,14 @@
 
 namespace biospring
 {
+// Analytic implicit membranes. Forward declared rather than included: this
+// header is pulled in almost everywhere, and the force field only holds a
+// pointer to a set it does not own.
+namespace membrane
+{
+class MembraneSet;
+}
+
 namespace forcefield
 {
 
@@ -42,6 +50,16 @@ class ForceField
         _radiusrule = other._radiusrule;
         _springscale = other._springscale;
         _impscale = other._impscale;
+        // The set is not owned, so copying the pointer is the right thing: two
+        // force fields describing one system share one geometry.
+        //
+        // NOTE, pre-existing and left alone: the four double-membrane
+        // offset/curvature fields below are NOT copied here and never were, so
+        // a copied force field silently loses a geometry an MDDriver client
+        // had set. Not fixed in this change because nothing in the tree copies
+        // a ForceField mid-run, and a behaviour change there belongs to its
+        // own commit.
+        _membranes = other._membranes;
         _forcefieldscale = other._forcefieldscale;
         _coulombscale = other._coulombscale;
         _hydrophobicityscale = other._hydrophobicityscale;
@@ -213,6 +231,19 @@ class ForceField
     float getImpDoubleMembraneLowerMembTubeCurv() const { return _lowermembtubecurv; }
     void setImpDoubleMembraneLowerMembTubeCurv(float curv) { _lowermembtubecurv = curv; }
 
+    // The analytic membranes read from impala.path, or nullptr when the .msp
+    // named no file. NOT OWNED: SpringNetwork holds the set, because it also
+    // holds the reader that filled it and the configuration that named it.
+    //
+    // When this is set, the four offset/curvature parameters above are IGNORED
+    // -- a .memb file describes the geometry completely, and adding an
+    // interactive offset to a formula whose own frame the file chose would
+    // move a membrane nobody asked to move. An MDDriver client that sets one
+    // against a file is told so once, in SpringNetwork.
+    const membrane::MembraneSet * getMembranes() const { return _membranes; }
+    void setMembranes(const membrane::MembraneSet * membranes) { _membranes = membranes; }
+    bool hasAnalyticMembranes() const;
+
     float getHydrophobicityScale() const { return _hydrophobicityscale; }
     void setHydrophobicityScale(float hydrophobicityscale) { _hydrophobicityscale = hydrophobicityscale; }
 
@@ -260,6 +291,7 @@ class ForceField
     int _radiusrule;
     float _springscale;
     float _impscale;
+    const membrane::MembraneSet * _membranes = nullptr;
     float _impuppermebraneoffset;
     float _implowermembraneoffset;
     float _uppermembtubecurv;

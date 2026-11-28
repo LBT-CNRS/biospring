@@ -6,6 +6,7 @@
 #include "spn/PeptideBond.h"
 
 #include "forcefield/ForceField.h"
+#include "forcefield/membrane/MembraneSet.h"
 
 #include "IO/modern.hpp"
 
@@ -288,6 +289,11 @@ class SpringNetwork
     const biospring::grid::PotentialGrid & getElectrostaticGrid() const { return _grids.electrostatic; }
 
     // Gets/Sets density grid.
+    // The analytic implicit membranes, empty unless impala.path named a file.
+    // Owned here, because the reader that filled it and the configuration that
+    // named it are both here; the force field only borrows a pointer.
+    const biospring::membrane::MembraneSet & getMembranes() const { return _membranes; }
+
     biospring::grid::PotentialGrid & getDensityGrid() { return _grids.density; }
     const biospring::grid::PotentialGrid & getDensityGrid() const { return _grids.density; }
 
@@ -834,6 +840,11 @@ class SpringNetwork
     void _setupForceField();
     void _setupElectrostatic();
     void _setupDensityGrid();
+    // Reads impala.path, when the .msp named one, and hands the result to the
+    // force field. Also the place the FLAT fallback is announced: a .msp that
+    // enables the term and names no file keeps the membrane BioSpring has
+    // always had, and is told so rather than left to assume.
+    void _setupMembranes();
     void _setupProbe();
     void _setupTrajectories();
     void _setupInsertionVector();
@@ -1026,6 +1037,7 @@ class SpringNetwork
     bool _pause;
 
     Grids _grids;
+    biospring::membrane::MembraneSet _membranes;
 
     bool _constraintenabled;
 

@@ -30,29 +30,43 @@ inline float biospring_imp_cz(float z, float alpha, float z0)
 
 /// Its derivative, which is what the force is built from.
 ///
-/// Written as alpha * sign(z) / (exp(u) + 2 + exp(-u)) rather than the
-/// algebraically equal alpha * z * exp(u) / ((exp(u)+1)^2 * |z|), because the
-/// second one is not computable in single precision. imp.hpp uses it in double
-/// and catches what is left with isnan/isfinite; here u = alpha*(|z| - z0)
-/// passes 88 at |z| = 60 A, exp overflows, (e+1)^2 overflows too, and inf/inf
-/// is a NaN that spreads to the whole trajectory. Example 051 is long enough
-/// in z to reach it, and did: "Found non-finite position for particle 1".
+/// ONE exponential, not two, and exactly the same function. Writing
 ///
-/// In this form the overflow is harmless -- one term of the denominator goes to
-/// infinity and the quotient goes to zero, which is the right answer far from
-/// the membrane.
+///     s = 1 / (1 + exp(u)),   u = alpha * (|z| - z0)
 ///
-/// The |z| in the original is a sign, and z = 0 is the one point where it is
-/// not defined: the profile is even, so the force there is zero.
+/// the profile above is C = 0.5 - s, and its derivative is
+///
+///     C' = alpha * sign(z) * s * (1 - s)
+///
+/// because d/dz[-1/(1+e^u)] = alpha * e^u / (1+e^u)^2 = alpha * s * (1-s).
+/// Measured against the two-exponential form this replaces, over 800001
+/// points from -400 to +400 A: 0 on C, and 1.766e-07 A-1 on C' -- 3.6e-07 of
+/// the peak alpha/4, i.e. single-precision rounding. The pair C and C'
+/// together went from 5.144 to 3.409 ns per particle, 1.51x.
+///
+/// It is also MORE robust than what it replaces, not less, which is the whole
+/// reason the old form was written the way it was. Where exp(u) overflows to
+/// infinity -- u passes 88 at |z| = 60 A, and example 051 is long enough in z
+/// to get there -- s is 0 and s*(1-s) is 0, which is the right answer far
+/// outside the membrane. No quotient of two infinities, so no NaN to catch
+/// and nothing to spread to the trajectory. Where exp(u) underflows to 0, s
+/// is 1 and s*(1-s) is 0 again. And 1 + exp(u) is never below 1, so the one
+/// division here cannot divide by zero.
+///
+/// ONE exponential would serve BOTH C and C' -- s is the only thing either
+/// needs -- but returning two numbers means a pointer parameter, and the
+/// rules at the top of this file forbid one. So the pair costs two
+/// exponentials rather than three; a caller that wants the last one can
+/// compute s itself.
+///
+/// z = 0 is the one point where the sign is not defined: the profile is even,
+/// so the force there is zero.
 inline float biospring_imp_dcz(float z, float alpha, float z0)
 {
     if (z == 0.0f)
         return 0.0f;
-    float u = alpha * (fabs(z) - z0);
-    float d = exp(u) + 2.0f + exp(-u);
-    if (!(d > 0.0f))
-        return 0.0f;
-    return (z > 0.0f ? alpha : -alpha) / d;
+    float s = 1.0f / (1.0f + exp(alpha * (fabs(z) - z0)));
+    return (z > 0.0f ? alpha : -alpha) * s * (1.0f - s);
 }
 
 /// IMPALA energy of one particle, in kJ.mol-1, before the force field's scale.

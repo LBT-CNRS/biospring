@@ -492,10 +492,16 @@ class ImpalaSetting : public SettingBase
   public:
     bool enable;
     double scale;
+    // A .memb file of analytic implicit membranes -- see
+    // src/IO/MembraneReader.h for the format. Empty keeps the single flat
+    // membrane at z = 0 that this term has always had, so every .msp written
+    // before this key reads the same; biospring says so at startup rather
+    // than leaving the geometry to be guessed from the term's name.
+    std::string path;
 
-    ImpalaSetting(const std::string & name) : SettingBase(name), enable(false), scale(1.0)
+    ImpalaSetting(const std::string & name) : SettingBase(name), enable(false), scale(1.0), path()
     {
-        _parameterNames = {"enable", "scale"};
+        _parameterNames = {"enable", "scale", "path"};
     }
 
     void setFromString(const std::string & param, const std::string & s) override
@@ -504,6 +510,8 @@ class ImpalaSetting : public SettingBase
             _parse_bool(enable, s, param);
         else if (param == "scale")
             utils::string::from_string<decltype(scale)>(scale, s);
+        else if (param == "path")
+            path = s;
         else
             logging::die("%s: unknown parameter '%s'", name.c_str(), param.c_str());
     }
@@ -512,6 +520,7 @@ class ImpalaSetting : public SettingBase
     {
         _mspFormatter.print("enable", enable, os);
         _mspFormatter.print("scale", scale, os);
+        _mspFormatter.print("path", path, os);
     }
 };
 
