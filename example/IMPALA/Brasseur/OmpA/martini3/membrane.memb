@@ -1,0 +1,30 @@
+# The implicit membrane of this example, declared explicitly.
+#
+# Brasseur's IMPALA examples have always used BioSpring's single flat bilayer,
+# which used to be a compiled default with no way to write it down. It is now a
+# formula, and this file says what that default is. Nothing here changes the
+# simulation: the equality is pinned over 40000 points by
+# src/tests/regression/test-analytic-membrane.cpp, and these examples were run
+# before and after with identical logs.
+#
+# F's zero set IS the mid-surface, so `z` puts it on the z = 0 plane with its
+# normal along +z. z0 is where the profile crosses zero, so the bilayer the
+# term models is the slab |z| < 15.75 A, 31.5 A thick. alpha (1.99 A-1) and
+# alip (-0.018 kJ.mol-1.A-2) stay at their defaults.
+#
+# BECAUSE THE MEMBRANE IS FIXED AT z = 0, IT IS THE STRUCTURE THAT GETS PLACED.
+# That is exactly what ../model_in_membrane.pdb is: 1BXW translated so that the
+# bilayer mid-plane falls on z = 0 (its mean z goes 36.17 -> 4.32 A). The
+# alternative is now available -- leave the structure where the PDB puts it and
+# write the membrane where it belongs, e.g. F = z - 36.0 -- but these examples
+# keep the historical convention so their published insertion depths and tilt
+# angles still mean what they meant.
+#
+# One copy per variant directory rather than one shared file higher up: the
+# docker targets mount the variant directory alone as /data, so a path like
+# ../../membrane.memb would not exist inside the container.
+#
+# Values: Ducarme, Rahman & Brasseur, IMPALA, Proteins 30:357 (1998).
+MEMBRANE flat
+  F  = z
+  z0 = 15.75

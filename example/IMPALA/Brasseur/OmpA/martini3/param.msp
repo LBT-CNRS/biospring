@@ -20,6 +20,8 @@ viscosity.value = 0.001
 impala.enable = 1
 #dimensionless factor applied to IMPALA forces (particle transfer energies, in kJ.mol-1, come from the .ff file)
 impala.scale = 1.0
+# The membrane itself, which used to be a compiled default (see membrane.memb).
+impala.path = membrane.memb
 
 #--- InsertionVector ---
 insertionvector.enable = 1

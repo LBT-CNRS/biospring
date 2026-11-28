@@ -390,6 +390,15 @@ Expression Expression::constant(float value)
 
 bool Expression::valueAndGradient(float x, float y, float z, float & v, float & dx, float & dy, float & dz) const
 {
+    // A default-constructed Expression has no program, and the loop below ends
+    // by reading stack[0]. parse() refuses an empty expression and constant()
+    // always emits one instruction, so this cannot be reached through either --
+    // but a Membrane default-constructs its four expressions, and reading an
+    // uninitialised stack slot is not the way to find out that one was never
+    // filled in.
+    if (_program.empty())
+        return false;
+
     Jet stack[MAX_STACK];
     std::size_t sp = 0;
 

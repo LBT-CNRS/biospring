@@ -6,7 +6,9 @@
 
 
 #include "CustomData.h"
+#include "logging.h"
 #include "SpringNetwork.h"
+#include "forcefield/membrane/MembraneSet.h"
 
 #include "rigidbody/RigidBodiesManager.h"
 
@@ -65,8 +67,25 @@ void CustomData::processCustomFloatData(InteractorMDDriver * imdl) {
             if (imdl->getSpringNetwork()->isIMPEnabled()) {
                 if (nbfloat == 1) {
                     biospring::forcefield::ForceField* ff = imdl->getSpringNetwork()->getForceField();
-                    logging::info("Set new upper membrane offset to: %f", customFloat[0]);
-                    ff->setImpDoubleMembraneUpperMembOffset(customFloat[0]);
+                    // A .memb file describes the geometry COMPLETELY: its own
+                    // frame, its own thickness, as many surfaces as it likes.
+                    // Adding this offset to it would move a membrane whose
+                    // position the file chose, so the value is refused rather
+                    // than stored -- siminfo reports the stored ones back to
+                    // the client, and a change that is ignored must not read
+                    // back as accepted.
+                    if (ff->hasAnalyticMembranes())
+                    {
+                        BIOSPRING_WARN_ONCE("a client is setting the double-membrane geometry, but impala.path "
+                                            "declared %d analytic membrane(s): the geometry comes from the file "
+                                            "and these values are refused",
+                                            static_cast<int>(ff->getMembranes()->size()));
+                    }
+                    else
+                    {
+                        logging::info("Set new upper membrane offset to: %f", customFloat[0]);
+                        ff->setImpDoubleMembraneUpperMembOffset(customFloat[0]);
+                    }
                 }
             }
         }
@@ -76,8 +95,18 @@ void CustomData::processCustomFloatData(InteractorMDDriver * imdl) {
             if (imdl->getSpringNetwork()->isIMPEnabled()) {
                 if (nbfloat == 1) {
                     biospring::forcefield::ForceField* ff = imdl->getSpringNetwork()->getForceField();
-                    logging::info("Set new lower membrane offset to: %f", customFloat[0]);
-                    ff->setImpDoubleMembraneLowerMembOffset(customFloat[0]);
+                    if (ff->hasAnalyticMembranes())
+                    {
+                        BIOSPRING_WARN_ONCE("a client is setting the double-membrane geometry, but impala.path "
+                                            "declared %d analytic membrane(s): the geometry comes from the file "
+                                            "and these values are refused",
+                                            static_cast<int>(ff->getMembranes()->size()));
+                    }
+                    else
+                    {
+                        logging::info("Set new lower membrane offset to: %f", customFloat[0]);
+                        ff->setImpDoubleMembraneLowerMembOffset(customFloat[0]);
+                    }
                 }
             }
         }
@@ -87,6 +116,20 @@ void CustomData::processCustomFloatData(InteractorMDDriver * imdl) {
             if (imdl->getSpringNetwork()->isIMPEnabled()) {
                 if (nbfloat == 2) {
                     biospring::forcefield::ForceField* ff = imdl->getSpringNetwork()->getForceField();
+                    if (ff->hasAnalyticMembranes())
+                    {
+                        BIOSPRING_WARN_ONCE("a client is setting the tube curvature, but impala.path declared %d "
+                                            "analytic membrane(s): a formula carries its own shape, so these "
+                                            "values are refused",
+                                            static_cast<int>(ff->getMembranes()->size()));
+                        // Returning rather than nesting the rest in an else, to
+                        // avoid re-indenting a block this change has no other
+                        // business in. Safe: one call of this function handles
+                        // ONE customFloatDataName, and every handler after this
+                        // one is an `else if` on a different name, so none of
+                        // them could have matched "dmtc" anyway.
+                        return;
+                    }
                     logging::info("Recieved new double membrane tube curvature to: %f(upper memb) and %f(lower memb)", customFloat[0], customFloat[1]);
                     if (!std::isnan(customFloat[0]) && std::isnan(customFloat[1]))
                     {
