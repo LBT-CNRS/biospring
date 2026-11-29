@@ -5,6 +5,7 @@
 #include "logging.h"
 
 #include <cmath>
+#include <sstream>
 
 namespace biospring
 {
@@ -169,6 +170,60 @@ void MembraneSet::describe() const
                       m.alpha.source().c_str(), m.alip.source().c_str(),
                       m.newton == 1 ? ", newton 1" : (m.newton == 0 ? ", newton 0 (force is NOT a gradient)" : ", newton >1"));
     }
+}
+
+
+std::string MembraneSet::openclSource() const
+{
+    std::ostringstream o;
+    o << "// ---- generated from the .memb file: these membranes as device code ----\n";
+    o << "#define BIOSPRING_MEMBRANE_COUNT " << _membranes.size() << "\n\n";
+
+    if (_membranes.empty())
+        // Nothing else: biospring.cl guards every use of the dispatchers with
+        // the count, so a run without a .memb file compiles the flat kernel
+        // and this file adds one #define to it.
+        return o.str();
+
+    for (std::size_t i = 0; i < _membranes.size(); i++)
+    {
+        const Membrane & m = _membranes[i];
+        const std::string n = std::to_string(i);
+        o << "// [" << i << "] membrane '" << m.name << "'\n";
+        o << m.surface.emitOpenCL("biospring_membrane_F_" + n) << "\n";
+        o << m.halfthickness.emitOpenCL("biospring_membrane_z0_" + n) << "\n";
+        o << m.alpha.emitOpenCL("biospring_membrane_alpha_" + n) << "\n";
+        o << m.alip.emitOpenCL("biospring_membrane_alip_" + n) << "\n";
+    }
+
+    // The dispatchers. A switch on the membrane index, which is the loop
+    // variable of biospring.cl's sampler and therefore the SAME for every work
+    // item in the group -- so this switch costs a jump, not a divergence.
+    o << "inline float4 biospring_membrane_F(int i, float x, float y, float z)\n{\n\tswitch (i)\n\t\t{\n";
+    for (std::size_t i = 0; i < _membranes.size(); i++)
+        o << "\t\tcase " << i << ": return biospring_membrane_F_" << i << "(x, y, z);\n";
+    o << "\t\t}\n\treturn (float4)(NAN, NAN, NAN, NAN);\n}\n\n";
+
+    // z0, alpha and alip are wanted as values, and Expression::value is
+    // valueAndGradient with the partials dropped AFTER the finiteness test --
+    // so a formula whose gradient blows up yields a NaN here too, and the
+    // sampler refuses the membrane on both engines for the same reason.
+    static const char * const scalars[] = {"z0", "alpha", "alip"};
+    for (const char * const which : scalars)
+    {
+        o << "inline float biospring_membrane_" << which << "(int i, float x, float y, float z)\n{\n"
+          << "\tfloat4 r = (float4)(NAN, NAN, NAN, NAN);\n\tswitch (i)\n\t\t{\n";
+        for (std::size_t i = 0; i < _membranes.size(); i++)
+            o << "\t\tcase " << i << ": r = biospring_membrane_" << which << "_" << i << "(x, y, z); break;\n";
+        o << "\t\t}\n\treturn all(isfinite(r)) ? r.x : NAN;\n}\n\n";
+    }
+
+    o << "inline int biospring_membrane_newton(int i)\n{\n\tswitch (i)\n\t\t{\n";
+    for (std::size_t i = 0; i < _membranes.size(); i++)
+        o << "\t\tcase " << i << ": return " << _membranes[i].newton << ";\n";
+    o << "\t\t}\n\treturn 0;\n}\n\n";
+
+    return o.str();
 }
 
 } // namespace membrane

@@ -695,10 +695,24 @@ says, including through a headgroup region, and a discontinuity in a force tears
 seam of a nearest-of-two *composition* is safe by contrast -- it lies in bulk water, where `C'` is
 `4e-4 A-1` against a peak of `0.4975`.
 
-**The OpenCL backend does not evaluate formulas.** The rules at the top of
-`src/forcefield/shared/imp_shared.h` forbid the pointer parameters a bytecode machine needs, so the
-geometry stayed on the host. A `--opencl` run with `impala.path` set skips the term and names it in
-the ignored-terms list, exactly as it already does for a curved membrane.
+**`--opencl` runs the same formulas.** They are not interpreted on the device, they are *compiled*
+into it: a membrane's formula is known at startup, before any particle has moved, so BioSpring emits
+it as OpenCL C -- from the same bytecode the CPU evaluates -- and prepends it to the kernel source
+before the program is built. The device then runs straight-line arithmetic in registers, with no
+stack and no branch to diverge on.
+
+Measured against the host over 5577 positions on an Apple M4 Max: **nine of the sixteen operators
+agree bit for bit** (`+ - * /`, unary minus, `abs`, `min`, `max`, `pi`), which is what IEEE 754 owes
+two engines doing the same operations in the same order. The seven that call a library function
+differ by what OpenCL allows a conforming device -- worst **3.8e-06** relative, on `exp` -- and the
+composed sample differs by **7.6e-06 A** on the distance and **1.2e-07** on a normal component, with
+the accept/reject decision identical at every point. On the examples the two backends print the same
+IMP energy to the digit: `-13496.71 kJ.mol-1` on 054.OmpA, flat or funnel.
+
+What `--opencl` still does not evaluate is the *double* membrane with a tube curvature, which only
+an MDDriver client can switch on and which no kernel implements; it is named in the ignored-terms
+list. A `.memb` file makes those four parameters refuse a client's value, so an analytic run cannot
+land in that case.
 
 Ready-made files live in `data/membrane/`.
 ---

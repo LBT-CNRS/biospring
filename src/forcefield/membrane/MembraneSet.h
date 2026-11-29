@@ -99,6 +99,25 @@ class MembraneSet
     // never mentioned again is a membrane nobody can check.
     void describe() const;
 
+    // These membranes as OpenCL C, for the host to prepend to the kernel
+    // source before it builds the program.
+    //
+    // It defines BIOSPRING_MEMBRANE_COUNT and, above zero, one function per
+    // formula plus the five dispatchers biospring.cl's sampler calls:
+    // biospring_membrane_F, _z0, _alpha, _alip and _newton. At zero it defines
+    // the count alone, and every use of the rest in biospring.cl sits behind
+    // `#if BIOSPRING_MEMBRANE_COUNT > 0`, so the kernel still compiles when
+    // there is no .memb file -- and so does biospring.cl on its own.
+    //
+    // WHY THE DEVICE GETS SOURCE AND NOT A BUFFER. The alternative was to
+    // upload the bytecode and interpret it per particle, which needs a
+    // dynamically indexed 16-slot stack of four floats in private memory and
+    // a switch in the inner loop. The formula is known at startup, before any
+    // particle has moved, so the device's own compiler can have it instead:
+    // straight-line arithmetic in registers, and the slots a formula does not
+    // use cost nothing. See Expression::emitOpenCL.
+    std::string openclSource() const;
+
   private:
     std::vector<Membrane> _membranes;
 

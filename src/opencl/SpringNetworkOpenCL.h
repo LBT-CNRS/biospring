@@ -733,10 +733,27 @@ class SpringNetworkOpenCL : public SpringNetwork
 		// thread recomputes them during the run.
 		void _refreshSurfacesIfChanged();
 
-		// True when the membrane is the flat single one the kernel implements.
-		// The four geometry parameters default to 0 and only an MDDriver client
-		// can change them, mid-run, so this is re-read every step.
+		// True when the membrane is the flat single one -- i.e. when no MDDriver
+		// client has given any of the four double-membrane geometry parameters
+		// a value. They default to 0 and only a client can change them,
+		// mid-run, so this is re-read every step.
 		bool _membraneIsFlat() const;
+
+		// True when the impala kernel is the model the configuration asked for:
+		// the flat sigmoid, or the .memb formulas the program was BUILT with.
+		bool _membraneKernelApplies() const;
+
+		// How many analytic membranes the program was compiled for, and the
+		// OpenCL C they were compiled from.
+		//
+		// The count is what selects the kernel's geometry through
+		// BIOSPRING_MEMBRANE_COUNT, so it is a property of the built program
+		// and not of the force field: _membraneKernelApplies compares the two
+		// rather than trusting either. The source is kept only to be printed
+		// when the build fails, because a build log points at a line number in
+		// a text that exists nowhere on disk.
+		std::size_t _membranesinprogram = 0;
+		std::string _membraneprogramsource;
 		void computeOpenCLTorsions();
 
 		// Sends the springs and the torsions down again, after something on the

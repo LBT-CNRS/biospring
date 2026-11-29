@@ -42,13 +42,29 @@ namespace membrane
 // epsilon to choose -- four full evaluations of F would cost 80% more and
 // need one.
 //
-// NOT IN shared/. The rules at the top of shared/imp_shared.h forbid pointer
-// parameters, because an OpenCL pointer needs an address-space qualifier that
-// C++ does not have, and a bytecode machine cannot run without an array and a
-// stack. So the geometry is host-side and the LAW stays shared: the profile
-// in imp_shared.h is still the single definition both engines read. The
-// OpenCL backend therefore does not evaluate analytic membranes and says so
-// in its ignored-terms list, exactly as it already does for a curved one.
+// HOW THE GPU RUNS THE SAME FORMULA. Not by sharing this file: the rules at
+// the top of shared/imp_shared.h forbid pointer parameters, and a bytecode
+// machine needs an array and a stack. Not by interpreting the bytecode on the
+// device either -- a 16-slot stack of four floats is 256 bytes of dynamically
+// indexed private memory per work item, which no compiler keeps in registers.
+//
+// Instead the formula is COMPILED. emitOpenCL turns this bytecode into
+// straight-line OpenCL C, the host prepends it to the kernel source, and the
+// device's own compiler builds it at startup -- which is the one moment a
+// membrane's formula is already known and no particle has moved yet. The
+// emitted code is registers and arithmetic: no stack, no switch, no branch to
+// diverge on, and the slots a formula does not need cost nothing.
+//
+// The emitter is a switch over the SAME Op enum as the evaluator, in the same
+// file, with no default label on either -- so a new operator that is added to
+// one and forgotten in the other does not compile. What that cannot catch is
+// the two giving different ANSWERS, and that is what
+// test-analytic-membrane's HostAndDeviceAgreeOnEveryOperator measures,
+// operator by operator, against the device.
+//
+// The LAW is still shared, not generated: the emitted code computes F and
+// grad F, and the profile that turns a distance into an energy stays the one
+// definition in imp_shared.h that both engines read.
 class Expression
 {
   public:
@@ -86,7 +102,7 @@ class Expression
     // The evaluation stack is fixed and small: 16 slots of four floats. A
     // deeper expression is refused AT PARSE TIME rather than overrunning at
     // the first particle, and nothing here allocates once parsed.
-    static const std::size_t MAX_STACK = 16;
+    static constexpr std::size_t MAX_STACK = 16;
 
     Expression() {}
 
@@ -114,6 +130,21 @@ class Expression
     // untouched and the caller treats the point as outside every membrane.
     // Reported once by the caller, never fatal: a check must not kill a run.
     bool valueAndGradient(float x, float y, float z, float & v, float & dx, float & dy, float & dz) const;
+
+    // This expression as an OpenCL C function
+    //
+    //     inline float4 <name>(float x, float y, float z)
+    //
+    // returning (value, d/dx, d/dy, d/dz) -- the same four numbers in the same
+    // order as valueAndGradient, computed by the same arithmetic in the same
+    // order, so that the two agree to the device's transcendental accuracy
+    // rather than to a rewrite. A float4 per stack slot IS the Jet of the
+    // evaluator: componentwise + and - are the add and subtract rules already.
+    //
+    // An expression with no program emits a NaN, because that is how
+    // valueAndGradient's `return false` reaches the same isfinite test on the
+    // other side.
+    std::string emitOpenCL(const std::string & name) const;
 
   private:
     std::vector<Instruction> _program;

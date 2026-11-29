@@ -6,6 +6,7 @@
 #include <mach/mach_time.h>
 #endif
 #include "forcefield/energy/imp.hpp"
+#include "forcefield/membrane/MembraneSet.h"
 #include "SpringNetworkOpenCL.h"
 #include "IO/PDBTrajectoryWriter.h"
 #include "IO/CSVSampleWriter.h"
@@ -462,6 +463,26 @@ void SpringNetworkOpenCL::createBuffer()
 		std::cerr << "Using OpenCL kernel source from " << kernelpath << std::endl;
 	}
 
+	// THE MEMBRANES, COMPILED. A .memb file's formulas become OpenCL C here and
+	// are prepended to the kernel, which is the one moment they can be: they
+	// are read at setup, and initRun -- which is what called this -- runs after
+	// it. Nothing about them changes afterwards, so the device's compiler sees
+	// a constant and biospring.cl's sampler sees straight-line arithmetic.
+	//
+	// Prepended UNCONDITIONALLY, including the BIOSPRING_OPENCL_KERNEL case and
+	// the case where there is no .memb file at all: with no membranes the block
+	// is a single #define 0, which is what selects the flat kernel. So the
+	// count the program was built with is always this one, and the enqueue
+	// checks that against the force field rather than assuming it.
+	{
+		const biospring::membrane::MembraneSet * membranes = getForceField()->getMembranes();
+		_membranesinprogram = (membranes != nullptr) ? membranes->size() : 0;
+		const std::string membranesource =
+		    (membranes != nullptr) ? membranes->openclSource() : std::string("#define BIOSPRING_MEMBRANE_COUNT 0\n");
+		prog = membranesource + prog;
+		_membraneprogramsource = membranesource;
+	}
+
 	try
 		{
 
@@ -496,6 +517,12 @@ void SpringNetworkOpenCL::createBuffer()
 		cerr << "Build options: " << _program.getBuildInfo<CL_PROGRAM_BUILD_OPTIONS>(_devices[0]) << endl;
 		cerr << "Build log:" << endl
 		     << _program.getBuildInfo<CL_PROGRAM_BUILD_LOG>(_devices[0]) << endl;
+		// The one part of the source that was not here when the program was
+		// written: a formula out of a .memb file. Printed in full, because a
+		// build log points at a line number in a source nobody can read
+		// otherwise.
+		if (_membranesinprogram > 0)
+			cerr << "Membrane source prepended to the kernel:" << endl << _membraneprogramsource << endl;
 		exit(EXIT_FAILURE);
 		}
 
@@ -1111,11 +1138,21 @@ void SpringNetworkOpenCL::idleRun()
         _pendingevents.emplace_back(_event, &densityfieldtime);
         }
 
-    // IMPALA. One body, no neighbour walk, and no per-step transfer: the
-    // surface was uploaded once. Skipped entirely rather than approximated when
-    // a client has curved or doubled the membrane, which is a different model
-    // and not a parameterisation of this one -- see the kernel.
-    if (isIMPEnabled() && _membraneIsFlat() && !isFreeSASADynamic())
+    // IMPALA. One body and no neighbour walk. The membrane is either the flat
+    // sigmoid or the .memb formulas compiled into the program; skipped entirely
+    // rather than approximated when a client has curved or doubled it, which is
+    // a third model and not a parameterisation of either -- see the kernel.
+    //
+    // NO LONGER GATED ON isFreeSASADynamic(). It was, and the effect was that
+    // `--opencl --sasa-dynamic` computed NO MEMBRANE AT ALL and said nothing:
+    // measured on 054.OmpA, the CPU reported -13834.22 kJ.mol-1 and the device
+    // reported 0.00, while the ignored-terms warning named only
+    // insertionvector. The gate guarded against a surface that changes during
+    // the run, and idleRun has re-uploaded changed surfaces EVERY step since
+    // the static mode turned out to need it too -- so the thing it guarded
+    // against was already handled. With the gate gone the device reports
+    // -13834.22, the CPU's value to the digit.
+    if (isIMPEnabled() && _membraneKernelApplies())
         {
         const unsigned wg = WORK_GROUP_SIZE;
         const unsigned global = (_nbparticlesocl / wg) * wg + wg;
@@ -3239,11 +3276,12 @@ void SpringNetworkOpenCL::_warnAboutTermsTheDeviceIgnores() const
 			ignored += ", ";
 		ignored += name;
 	};
-	// Evaluated now, except in the two cases the kernel does not cover.
-	if (isIMPEnabled() && !_membraneIsFlat())
-		add(getForceField()->hasAnalyticMembranes()
-		        ? "impala (analytic membranes from impala.path are evaluated on the HOST only)"
-		        : "impala (the membrane is curved or doubled: a different model)");
+	// Evaluated now, except in the one case no kernel covers.
+	// Analytic membranes are no longer listed: their formulas are compiled into
+	// the program and evaluated on the device. What is still listed is the
+	// double membrane with a tube curvature, which no kernel implements.
+	if (isIMPEnabled() && !_membraneKernelApplies())
+		add("impala (the membrane is curved or doubled: a different model)");
 	if (isInsertionVectorEnabled()) add("insertionvector");
 	// The kernels take the Morse's three parameters as scalar arguments, one set
 	// for the whole network, so a table that declares GROUPs is read on the host
@@ -3742,18 +3780,35 @@ void SpringNetworkOpenCL::_refreshSurfacesIfChanged()
 bool SpringNetworkOpenCL::_membraneIsFlat() const
 	{
 	const biospring::forcefield::ForceField * ff = getForceField();
-	// Analytic membranes from a .memb file are NOT this kernel's model either.
-	// The kernel is a sigmoid in z; a formula is a bytecode machine with a
-	// per-particle stack, and the rules at the top of shared/imp_shared.h
-	// forbid the pointer parameters one needs, so the geometry stayed on the
-	// host. Same answer as for a curved membrane: do not approximate a model
-	// this kernel is not -- skip it, and say so in the ignored-terms list.
-	if (ff->hasAnalyticMembranes())
-		return false;
 	return ff->getImpDoubleMembraneUpperMembOffset() == 0.0f &&
 	       ff->getImpDoubleMembraneLowerMembOffset() == 0.0f &&
 	       ff->getImpDoubleMembraneUpperMembTubeCurv() == 0.0f &&
 	       ff->getImpDoubleMembraneLowerMembTubeCurv() == 0.0f;
+	}
+
+// Whether the impala kernel is the model the configuration asked for.
+//
+// Two geometries reach it, and the program was built for exactly one of them:
+// the flat sigmoid when BIOSPRING_MEMBRANE_COUNT is 0, the .memb formulas when
+// it is more. So the test is not "is this membrane simple enough" but "is the
+// program the one this force field needs", which is why it compares the count
+// the build saw with the set the force field holds now. They can only differ
+// through a code path that changes the membranes after initRun, and the answer
+// to that is to skip the term rather than compute a different chemistry.
+//
+// The double membrane with its tube curvature is still nobody's kernel: it is
+// a THIRD model, reachable only from an MDDriver client, and it is not
+// approximated here. A .memb file makes those four refuse a client's value, so
+// an analytic run cannot land in that case.
+bool SpringNetworkOpenCL::_membraneKernelApplies() const
+	{
+	const biospring::forcefield::ForceField * ff = getForceField();
+	const std::size_t needed = ff->hasAnalyticMembranes() ? ff->getMembranes()->size() : 0;
+	if (needed != _membranesinprogram)
+		return false;
+	if (needed > 0)
+		return true;
+	return _membraneIsFlat();
 	}
 
 void SpringNetworkOpenCL::computeOpenCLMasses()

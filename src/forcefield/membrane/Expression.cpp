@@ -6,6 +6,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <sstream>
 
 namespace biospring
 {
@@ -551,6 +552,157 @@ float Expression::value(float x, float y, float z) const
     if (!valueAndGradient(x, y, z, v, dx, dy, dz))
         return std::nanf("");
     return v;
+}
+
+
+// ---------------------------------------------------------------------------
+// The same bytecode, as OpenCL C
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+// A float literal the OpenCL compiler will read back as the float we hold.
+//
+// Nine significant digits round-trip a float exactly, and the f suffix is not
+// decoration: without it the literal is a double, every arithmetic node it
+// touches promotes to double, and a device that does not support doubles at
+// all refuses to compile the program. `%g` of 1 is "1", and "1f" is not a
+// number in C -- hence the point that gets put back.
+std::string clLiteral(float value)
+{
+    char buffer[40];
+    snprintf(buffer, sizeof(buffer), "%.9g", static_cast<double>(value));
+    std::string s(buffer);
+    if (s.find('.') == std::string::npos && s.find('e') == std::string::npos &&
+        s.find("inf") == std::string::npos && s.find("nan") == std::string::npos)
+        s += ".0";
+    return s + "f";
+}
+
+std::string slot(std::size_t i) { return "s" + std::to_string(i); }
+
+} // namespace
+
+std::string Expression::emitOpenCL(const std::string & name) const
+{
+    std::ostringstream o;
+    o << "inline float4 " << name << "(float x, float y, float z)\n{\n";
+
+    if (_program.empty())
+    {
+        // valueAndGradient returns false on an empty program. A NaN is how
+        // that same answer reaches the device's isfinite test, which is the
+        // only place either side asks the question.
+        o << "\treturn (float4)(NAN, NAN, NAN, NAN);\n}\n";
+        return o.str();
+    }
+
+    o << "\t// " << _source << "\n";
+    o << "\tfloat4";
+    for (std::size_t i = 0; i < _depth; i++)
+        o << (i ? ", " : " ") << slot(i);
+    o << ";\n";
+
+    std::size_t sp = 0;
+    for (std::size_t i = 0; i < _program.size(); i++)
+    {
+        const Instruction & in = _program[i];
+        // Index of the top of the stack, and of the one below it, BEFORE this
+        // instruction pops. Named the way the evaluator names them.
+        const std::size_t a = sp >= 1 ? sp - 1 : 0;
+        const std::size_t b = sp >= 2 ? sp - 1 : 0;
+        const std::size_t under = sp >= 2 ? sp - 2 : 0;
+
+        // Each case below is the same arithmetic as the matching case of
+        // valueAndGradient, in the same order: a float4 holds (v, dx, dy, dz),
+        // so + and - need no rule and .yzw is the gradient.
+        switch (in.op)
+        {
+        case Op::PushX: o << "\t" << slot(sp++) << " = (float4)(x, 1.0f, 0.0f, 0.0f);\n"; break;
+        case Op::PushY: o << "\t" << slot(sp++) << " = (float4)(y, 0.0f, 1.0f, 0.0f);\n"; break;
+        case Op::PushZ: o << "\t" << slot(sp++) << " = (float4)(z, 0.0f, 0.0f, 1.0f);\n"; break;
+        case Op::PushConst:
+            o << "\t" << slot(sp++) << " = (float4)(" << clLiteral(in.constant) << ", 0.0f, 0.0f, 0.0f);\n";
+            break;
+
+        case Op::Add:
+            o << "\t" << slot(under) << " = " << slot(under) << " + " << slot(b) << ";\n";
+            sp--;
+            break;
+        case Op::Sub:
+            o << "\t" << slot(under) << " = " << slot(under) << " - " << slot(b) << ";\n";
+            sp--;
+            break;
+        case Op::Mul:
+            o << "\t" << slot(under) << " = (float4)(" << slot(under) << ".x * " << slot(b) << ".x, " << slot(under)
+              << ".x * " << slot(b) << ".yzw + " << slot(b) << ".x * " << slot(under) << ".yzw);\n";
+            sp--;
+            break;
+        case Op::Div:
+            o << "\t{ const float r = 1.0f / " << slot(b) << ".x; const float q = " << slot(under) << ".x * r; "
+              << slot(under) << " = (float4)(q, (" << slot(under) << ".yzw - q * " << slot(b) << ".yzw) * r); }\n";
+            sp--;
+            break;
+        case Op::Neg: o << "\t" << slot(a) << " = -" << slot(a) << ";\n"; break;
+        case Op::PowConst:
+        {
+            const float c = in.constant;
+            // c and c - 1 are folded here because they are constants here, and
+            // the evaluator's `c == 0.0f ? 0.0f : ...` is a decision the
+            // emitter can take once instead of per particle.
+            o << "\t{ const float p = pow(" << slot(a) << ".x, " << clLiteral(c) << "); const float g = ";
+            if (c == 0.0f)
+                o << "0.0f";
+            else
+                o << clLiteral(c) << " * pow(" << slot(a) << ".x, " << clLiteral(c - 1.0f) << ")";
+            o << "; " << slot(a) << " = (float4)(p, g * " << slot(a) << ".yzw); }\n";
+            break;
+        }
+        case Op::Exp:
+            o << "\t{ const float e = exp(" << slot(a) << ".x); " << slot(a) << " = (float4)(e, e * " << slot(a)
+              << ".yzw); }\n";
+            break;
+        case Op::Log:
+            o << "\t{ const float r = 1.0f / " << slot(a) << ".x; " << slot(a) << " = (float4)(log(" << slot(a)
+              << ".x), " << slot(a) << ".yzw * r); }\n";
+            break;
+        case Op::Sqrt:
+            o << "\t{ const float q = sqrt(" << slot(a) << ".x); const float h = 0.5f / q; " << slot(a)
+              << " = (float4)(q, " << slot(a) << ".yzw * h); }\n";
+            break;
+        case Op::Abs:
+            // Zero at the kink, as in the evaluator: the derivative is
+            // genuinely undefined there and 0 invents no direction.
+            o << "\t{ const float g = " << slot(a) << ".x > 0.0f ? 1.0f : (" << slot(a)
+              << ".x < 0.0f ? -1.0f : 0.0f); " << slot(a) << " = (float4)(fabs(" << slot(a) << ".x), g * " << slot(a)
+              << ".yzw); }\n";
+            break;
+        case Op::Sin:
+            o << "\t{ const float g = cos(" << slot(a) << ".x); " << slot(a) << " = (float4)(sin(" << slot(a)
+              << ".x), g * " << slot(a) << ".yzw); }\n";
+            break;
+        case Op::Cos:
+            o << "\t{ const float g = -sin(" << slot(a) << ".x); " << slot(a) << " = (float4)(cos(" << slot(a)
+              << ".x), g * " << slot(a) << ".yzw); }\n";
+            break;
+        case Op::Tanh:
+            o << "\t{ const float t = tanh(" << slot(a) << ".x); const float g = 1.0f - t * t; " << slot(a)
+              << " = (float4)(t, g * " << slot(a) << ".yzw); }\n";
+            break;
+        case Op::Min:
+            o << "\tif (" << slot(b) << ".x < " << slot(under) << ".x) " << slot(under) << " = " << slot(b) << ";\n";
+            sp--;
+            break;
+        case Op::Max:
+            o << "\tif (" << slot(b) << ".x > " << slot(under) << ".x) " << slot(under) << " = " << slot(b) << ";\n";
+            sp--;
+            break;
+        }
+    }
+
+    o << "\treturn " << slot(0) << ";\n}\n";
+    return o.str();
 }
 
 } // namespace membrane

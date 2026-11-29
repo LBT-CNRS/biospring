@@ -876,13 +876,113 @@ __kernel void hydrophobic(const __global float4 * positions,
 // runs in its dynamic mode the surface changes during the run and the host has
 // to re-upload it; see SpringNetworkOpenCL::computeOpenCLSurfaces.
 //
-// FLAT SINGLE MEMBRANE ONLY. imp.hpp also carries a double membrane with a tube
+// TWO GEOMETRIES, ONE LAW, chosen by the preprocessor at program build time.
+//
+// BIOSPRING_MEMBRANE_COUNT == 0: the flat single membrane, a sigmoid in z
+// alone, which is what every .msp without an impala.path asks for.
+//
+// BIOSPRING_MEMBRANE_COUNT > 0: the analytic membranes of a .memb file. The
+// host prepends their formulas to this source as OpenCL C -- one function per
+// formula, emitted from the same bytecode the CPU evaluates -- and the sampler
+// below turns them into a signed distance and a unit normal. The alip, alpha
+// and z0 arguments are then unused: each membrane carries its own, as formulas
+// of x, y and z, which is the whole point of varying a thickness.
+//
+// WHAT IS STILL NOT HERE. imp.hpp also carries a double membrane with a tube
 // curvature on each, reachable only from an MDDriver client (the "dmou",
-// "dmol" and "dmtc" custom data). That is not a parameterisation of this one:
-// measured, the general branch returns exactly TWICE this one when its
-// parameters are set to zero, because the lower membrane then coincides with
-// the upper and is counted again. So the host does not run this kernel at all
-// once any of the four is non-zero -- it cannot approximate a model it is not.
+// "dmol" and "dmtc" custom data). That is not a parameterisation of either
+// case: measured, the general branch returns exactly TWICE the flat one when
+// its parameters are set to zero, because the lower membrane then coincides
+// with the upper and is counted again. So the host does not run this kernel at
+// all once any of the four is non-zero -- it cannot approximate a model it is
+// not. A .memb file makes those four refuse a client's value outright, so the
+// two cases cannot meet.
+
+// Self-contained when nobody prepends anything -- which is how this file reads
+// on its own, and how it compiles if it is ever handed to a compiler directly.
+#ifndef BIOSPRING_MEMBRANE_COUNT
+#define BIOSPRING_MEMBRANE_COUNT 0
+#endif
+
+#if BIOSPRING_MEMBRANE_COUNT > 0
+// The nearest membrane's signed distance, unit normal and profile parameters.
+// Returns 1 when one was found, 0 when none could be evaluated here.
+//
+// THIS IS MembraneSet::sample AND MembraneSet::_distanceTo, step for step, and
+// it is kept so deliberately: the composition rule, the refinement passes and
+// every reason for giving up are decisions about the MODEL, not about a
+// device. Read them there -- that file carries the derivations and the measured
+// numbers, this one carries the same arithmetic in OpenCL C.
+inline int biospring_membrane_sample(float x, float y, float z, float * dout, float4 * nout, float * z0out,
+                                     float * alphaout, float * alipout)
+	{
+	int index = -1;
+	float best = 0.0f;
+
+	for (int i = 0; i < BIOSPRING_MEMBRANE_COUNT; i++)
+		{
+		const float4 f = biospring_membrane_F(i, x, y, z);
+		if (!all(isfinite(f)))
+			continue;
+		const float norm = sqrt(f.y * f.y + f.z * f.z + f.w * f.w);
+		if (!(norm > 0.0f))
+			continue;             // a stationary point of F: no surface direction, no force
+
+		const float inv = 1.0f / norm;
+		float d = f.x * inv;
+		float4 n = (float4)(f.y * inv, f.z * inv, f.w * inv, 0.0f);
+
+		// The refinement passes, and the normal is re-taken AT THE FOOT POINT:
+		// that is what makes the force the gradient of the energy. Measured on
+		// the T4SS funnel, 4.6 % of the peak force at 0 passes and 0.66 % at 1.
+		const int passes = biospring_membrane_newton(i);
+		for (int pass = 0; pass < passes; pass++)
+			{
+			const float px = x - d * n.x;
+			const float py = y - d * n.y;
+			const float pz = z - d * n.z;
+			const float4 f2 = biospring_membrane_F(i, px, py, pz);
+			if (all(isfinite(f2)))
+				{
+				const float n2 = sqrt(f2.y * f2.y + f2.z * f2.z + f2.w * f2.w);
+				if (n2 > 0.0f)
+					{
+					const float inv2 = 1.0f / n2;
+					d += f2.x * inv2;
+					n = (float4)(f2.y * inv2, f2.z * inv2, f2.w * inv2, 0.0f);
+					}
+				}
+			}
+		if (!isfinite(d))
+			continue;
+
+		// Nearest mid-surface wins, strictly -- so a tie keeps the
+		// first-declared membrane instead of flipping between two steps.
+		if (index >= 0 && !(fabs(d) < best))
+			continue;
+
+		best = fabs(d);
+		index = i;
+		*dout = d;
+		*nout = n;
+		*z0out = biospring_membrane_z0(i, x, y, z);
+		*alphaout = biospring_membrane_alpha(i, x, y, z);
+		*alipout = biospring_membrane_alip(i, x, y, z);
+		}
+
+	if (index < 0)
+		return 0;
+	// A half thickness that is not a positive number is not a membrane. The
+	// host says so once, by name, and then degrades to no force; a kernel has
+	// nowhere to say it, so it degrades the same way and silently -- the host
+	// evaluates the same formulas at setup and does the talking.
+	if (!isfinite(*z0out) || !isfinite(*alphaout) || !isfinite(*alipout))
+		return 0;
+	if (!(*z0out > 0.0f))
+		return 0;
+	return 1;
+	}
+#endif
 __kernel void impala(const __global float4 * positions,
                      const __global float * surfaces,
                      const __global float * transfers,
@@ -911,11 +1011,29 @@ __kernel void impala(const __global float4 * positions,
 	if (surface == 0.0f) return;        // no surface, no term -- and most beads of a
 	                                    // network built without --sasa are in that case
 
+#if BIOSPRING_MEMBRANE_COUNT > 0
+	float d, mz0, malpha, malip;
+	float4 n;
+	if (!biospring_membrane_sample(positions[tid].x, positions[tid].y, positions[tid].z,
+	                               &d, &n, &mz0, &malpha, &malip))
+		return;                     // energy[tid] is already 0
+
+	// MembraneSet::forceVector, which is biospring_imp_force_z with the
+	// normal put back: the same minus and the same conversion, then the
+	// direction. Getting that minus wrong is a membrane that EXPELS what it
+	// should hold.
+	const float module = -surface * biospring_imp_dcz(d, malpha, mz0) * (malip - transfers[tid]) * convert;
+	forces[tid].x += n.x * module * impscale;
+	forces[tid].y += n.y * module * impscale;
+	forces[tid].z += n.z * module * impscale;
+	energy[tid] = impscale * biospring_imp_energy(d, surface, transfers[tid], malip, malpha, mz0);
+#else
 	const float fz = biospring_imp_force_z(positions[tid].z, surface, transfers[tid],
 	                                       alip, alpha, z0, convert);
 	forces[tid].z += fz * impscale;
 	energy[tid] = impscale * biospring_imp_energy(positions[tid].z, surface, transfers[tid],
 	                                             alip, alpha, z0);
+#endif
 	}
 
 // The precomputed electrostatic potential map (APBS/OpenDX), as a force on each
