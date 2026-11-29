@@ -1,6 +1,13 @@
 #include <gtest/gtest.h>
 
+#include "TempPath.h"
 #include "configuration/Configuration.hpp"
+#include "configuration/SafeConfigurationReader.hpp"
+
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <sstream>
 
 using namespace biospring::configuration;
 
@@ -130,6 +137,110 @@ TEST(Configuration, dihedral_family_switch_survives_the_parse_path)
 
     // A group that is registered but misspelled must still be refused.
     EXPECT_THROW(config.setFromString("dihedralphi.enabl", "1"), std::exception);
+}
+
+
+// A DUMPED CONFIGURATION MUST BE A READABLE ONE.
+//
+// biospring prints its whole configuration at startup, one `group.name = value`
+// per line, and that dump is the record of what a run actually used. It could
+// not be fed back: thirteen of the 113 parameters are paths or names that
+// nobody set, so they print with nothing after the `=`, and the reader called
+// that a syntax error -- impala.path, hbond.path, peptidebond.sites,
+// densitygrid.path and nine more alike.
+//
+// The round trip here is dump, read, dump again, and compare the two dumps.
+// Comparing them rather than the file to itself is what makes this a test of
+// the VALUES surviving, not of the printer being deterministic.
+TEST(Configuration, a_dumped_configuration_reads_back_unchanged)
+{
+    std::ostringstream first;
+    defaultConfiguration().print(first);
+
+    // The dump really does contain empty values, or this test is vacuous.
+    unsigned empties = 0, parameters = 0;
+    std::istringstream counting(first.str());
+    for (std::string line; std::getline(counting, line);)
+    {
+        if (line.find(" = ") == std::string::npos && line.find(" =") == std::string::npos)
+            continue;
+        parameters++;
+        if (line.size() >= 2 && line.compare(line.size() - 2, 2, "= ") == 0)
+            empties++;
+        else if (line.back() == '=')
+            empties++;
+    }
+    EXPECT_GT(parameters, 100u);
+    EXPECT_GT(empties, 0u) << "no parameter dumps an empty value, so this test proves nothing";
+
+    const std::string path = biospring::tests::temp_path(".msp");
+    {
+        std::ofstream out(path);
+        out << first.str();
+    }
+
+    auto reader = SafeConfigurationReader(path, defaultConfiguration());
+    reader.setFileName(path);
+    reader.read();
+
+    std::ostringstream second;
+    reader.getConfiguration().print(second);
+    std::remove(path.c_str());
+
+    EXPECT_EQ(first.str(), second.str());
+}
+
+// What an empty value MEANS, which is the reason the line-level refusal could
+// not simply be deleted.
+TEST(Configuration, an_empty_value_is_unset_for_a_path)
+{
+    Configuration config;
+
+    // A string takes it: an empty path is how "no file" is spelled, and it is
+    // what the dump writes for a path nobody set.
+    config.setFromString("impala.path", "membrane.memb");
+    EXPECT_EQ(config.imp.path, "membrane.memb");
+    config.setFromString("impala.path", "");
+    EXPECT_EQ(config.imp.path, "");
+
+    // A number still assigns when it is one.
+    config.setFromString("simulation.timestep", "2.5");
+    EXPECT_DOUBLE_EQ(config.sim.timestep, 2.5);
+}
+
+// The other half: a number refuses the empty value BY NAME rather than keeping
+// its default in silence.
+//
+// A death test, because logging::die calls exit(EXIT_FAILURE) -- it does not
+// throw, so EXPECT_THROW would let the process leave and report nothing. The
+// suite is named ...DeathTest so GoogleTest runs these first, as it asks.
+TEST(ConfigurationDeathTest, a_number_refuses_what_is_not_one)
+{
+    // Empty: the case that made this necessary. Before, from_string's answer
+    // was discarded at thirty-seven call sites and the default simply stayed.
+    EXPECT_EXIT(
+        {
+            Configuration config;
+            config.setFromString("simulation.timestep", "");
+        },
+        ::testing::ExitedWithCode(EXIT_FAILURE), "simulation.timestep.*expects a number");
+
+    // And anything else that is not a number, which was silent for the same
+    // reason and is the more likely typo.
+    EXPECT_EXIT(
+        {
+            Configuration config;
+            config.setFromString("simulation.timestep", "ten");
+        },
+        ::testing::ExitedWithCode(EXIT_FAILURE), "simulation.timestep.*expects a number");
+
+    // A boolean already refused, and still does.
+    EXPECT_EXIT(
+        {
+            Configuration config;
+            config.setFromString("impala.enable", "");
+        },
+        ::testing::ExitedWithCode(EXIT_FAILURE), "cannot interpret boolean");
 }
 
 // -- Main function  ----------------------------------------------------------

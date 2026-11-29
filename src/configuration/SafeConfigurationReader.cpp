@@ -63,7 +63,21 @@ SafeConfigurationReader::_Token SafeConfigurationReader::_splitLine(const std::s
     tok.name = utils::string::trim(line.substr(0, loc));
     tok.value = utils::string::trim(line.substr(loc + 1, line.size()));
 
-    if (tok.name.empty() or tok.value.empty())
+    // An EMPTY VALUE IS LEGAL, and this is the only place that ever said
+    // otherwise. Configuration::print writes one line per parameter, which for
+    // a path nobody set is `impala.path = ` with nothing after it -- so the
+    // dump of a default configuration could not be read back by the reader
+    // that wrote it. Confirmed on impala.path, electrostaticgrid.path,
+    // hbond.path and densitygrid.path alike: the key is not the point, the
+    // empty value is.
+    //
+    // What the empty value MEANS is the type's business, not the line's: a
+    // string parameter takes it as "unset", and SettingBase::_parse_number
+    // refuses it by name for anything numeric. Rejecting it here refused both.
+    //
+    // A missing NAME is still a syntax error, and so is a line with no `=`:
+    // neither names a parameter at all.
+    if (tok.name.empty())
     {
         logging::die("SafeConfigurationReader: line %d: syntax error: expects param = value (found \"%s\")", lineid,
                      line.c_str());

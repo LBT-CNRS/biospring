@@ -98,6 +98,25 @@ class SettingBase
             logging::die("Configuration: %s.%s: cannot assign value '%s': cannot interpret boolean", name.c_str(),
                          param.c_str(), s.c_str());
     }
+
+    // Every NUMERIC parameter goes through here, and the point is the check.
+    //
+    // from_string returns false when the text is not a number and leaves the
+    // destination alone, and thirty-seven call sites used to DISCARD that
+    // return: `simulation.timestep = ten` kept the default silently, and the
+    // run that followed was not the run the file asked for. The empty value is
+    // the case that forced the issue -- a configuration dump writes
+    // `impala.path = ` for a path nobody set, so an empty value had to become
+    // legal at the line level (see SafeConfigurationReader::_splitLine), and
+    // legal-but-unchecked would have turned `simulation.timestep = ` from a
+    // syntax error into a silent default. So the type decides: a string takes
+    // the empty value as "unset", and a number refuses it BY NAME.
+    template <typename T> void _parse_number(T & out, const std::string & s, const std::string & param)
+    {
+        if (not utils::string::from_string<T>(out, s))
+            logging::die("Configuration: %s.%s: cannot assign value '%s': expects a number", name.c_str(),
+                         param.c_str(), s.c_str());
+    }
 };
 
 class EnergySetting : public SettingBase
@@ -117,9 +136,9 @@ class EnergySetting : public SettingBase
         if (param == "enable")
             _parse_bool(enable, s, param);
         else if (param == "scale")
-            utils::string::from_string<decltype(scale)>(scale, s);
+            _parse_number(scale, s, param);
         else if (param == "cutoff")
-            utils::string::from_string<decltype(cutoff)>(cutoff, s);
+            _parse_number(cutoff, s, param);
         else
             logging::die("%s: unknown parameter '%s'", name.c_str(), param.c_str());
     }
@@ -158,7 +177,7 @@ class ElectrostaticSetting : public EnergySetting
     void setFromString(const std::string & param, const std::string & s) override
     {
         if (param == "dielectric")
-            utils::string::from_string<decltype(dielectric)>(dielectric, s);
+            _parse_number(dielectric, s, param);
         else if (param == "distancedependent")
             _parse_bool(distancedependent, s, param);
         else
@@ -198,7 +217,7 @@ class HydrophobicitySetting : public EnergySetting
     void setFromString(const std::string & param, const std::string & s) override
     {
         if (param == "decaylength")
-            utils::string::from_string<decltype(decaylength)>(decaylength, s);
+            _parse_number(decaylength, s, param);
         else
             EnergySetting::setFromString(param, s);
     }
@@ -227,7 +246,7 @@ class TrajectorySetting : public SettingBase
         if (param == "enable")
             _parse_bool(enable, s, param);
         else if (param == "frequency")
-            utils::string::from_string<decltype(frequency)>(frequency, s);
+            _parse_number(frequency, s, param);
         else if (param == "path")
             path = s;
         else
@@ -259,7 +278,7 @@ class GridSetting : public SettingBase
         if (param == "enable")
             _parse_bool(enable, s, param);
         else if (param == "scale")
-            utils::string::from_string<decltype(scale)>(scale, s);
+            _parse_number(scale, s, param);
         else if (param == "path")
             path = s;
         else
@@ -300,7 +319,7 @@ class ThermostatSetting : public SettingBase
         if (param == "enable")
             _parse_bool(enable, s, param);
         else if (param == "temperature")
-            utils::string::from_string<decltype(temperature)>(temperature, s);
+            _parse_number(temperature, s, param);
         else
             logging::die("%s: unknown parameter '%s'", name.c_str(), param.c_str());
     }
@@ -344,9 +363,9 @@ class Scale14Setting : public SettingBase
         if (param == "enable")
             _parse_bool(enable, s, param);
         else if (param == "steric")
-            utils::string::from_string<decltype(steric)>(steric, s);
+            _parse_number(steric, s, param);
         else if (param == "coulomb")
-            utils::string::from_string<decltype(coulomb)>(coulomb, s);
+            _parse_number(coulomb, s, param);
         else
             logging::die("%s: unknown parameter '%s'", name.c_str(), param.c_str());
     }
@@ -382,15 +401,15 @@ class SimulationSetting : public SettingBase
     void setFromString(const std::string & param, const std::string & s) override
     {
         if (param == "nbsteps")
-            utils::string::from_string<decltype(nbsteps)>(nbsteps, s);
+            _parse_number(nbsteps, s, param);
         else if (param == "timestep")
-            utils::string::from_string<decltype(timestep)>(timestep, s);
+            _parse_number(timestep, s, param);
         else if (param == "samplerate")
-            utils::string::from_string<decltype(samplerate)>(samplerate, s);
+            _parse_number(samplerate, s, param);
         else if (param == "neighborskin")
-            utils::string::from_string<decltype(neighborskin)>(neighborskin, s);
+            _parse_number(neighborskin, s, param);
         else if (param == "cellsize")
-            utils::string::from_string<decltype(cellsize)>(cellsize, s);
+            _parse_number(cellsize, s, param);
         else
             logging::die("%s: unknown parameter '%s'", name.c_str(), param.c_str());
     }
@@ -436,9 +455,9 @@ class StericSetting : public SettingBase
         if (param == "enable")
             _parse_bool(enable, s, param);
         else if (param == "gridscale")
-            utils::string::from_string<decltype(gridscale)>(gridscale, s);
+            _parse_number(gridscale, s, param);
         else if (param == "cutoff")
-            utils::string::from_string<decltype(cutoff)>(cutoff, s);
+            _parse_number(cutoff, s, param);
         else if (param == "mode")
             _parse_mode(s);
         else if (param == "radiusrule")
@@ -509,7 +528,7 @@ class ImpalaSetting : public SettingBase
         if (param == "enable")
             _parse_bool(enable, s, param);
         else if (param == "scale")
-            utils::string::from_string<decltype(scale)>(scale, s);
+            _parse_number(scale, s, param);
         else if (param == "path")
             path = s;
         else
@@ -540,7 +559,7 @@ class ViscositySetting : public SettingBase
         if (param == "enable")
             _parse_bool(enable, s, param);
         else if (param == "value")
-            utils::string::from_string<decltype(value)>(value, s);
+            _parse_number(value, s, param);
         else
             logging::die("%s: unknown parameter '%s'", name.c_str(), param.c_str());
     }
@@ -628,19 +647,19 @@ class ProbeSetting : public SettingBase
         else if (param == "enablesteric")
             _parse_bool(enablesteric, s, param);
         else if (param == "x")
-            utils::string::from_string<decltype(x)>(x, s);
+            _parse_number(x, s, param);
         else if (param == "y")
-            utils::string::from_string<decltype(y)>(y, s);
+            _parse_number(y, s, param);
         else if (param == "z")
-            utils::string::from_string<decltype(z)>(z, s);
+            _parse_number(z, s, param);
         else if (param == "mass")
-            utils::string::from_string<decltype(mass)>(mass, s);
+            _parse_number(mass, s, param);
         else if (param == "epsilon")
-            utils::string::from_string<decltype(epsilon)>(epsilon, s);
+            _parse_number(epsilon, s, param);
         else if (param == "radius")
-            utils::string::from_string<decltype(radius)>(radius, s);
+            _parse_number(radius, s, param);
         else if (param == "charge")
-            utils::string::from_string<decltype(charge)>(charge, s);
+            _parse_number(charge, s, param);
         else
             logging::die("%s: unknown parameter '%s'", name.c_str(), param.c_str());
     }
@@ -687,11 +706,11 @@ class RigidBodySetting : public SettingBase
         else if (param == "enablemontecarlo")
             _parse_bool(enablemontecarlo, s, param);
         else if (param == "montecarlo_translation_norm")
-            utils::string::from_string<decltype(montecarlo_translation_norm)>(montecarlo_translation_norm, s);
+            _parse_number(montecarlo_translation_norm, s, param);
         else if (param == "montecarlo_rotation_norm")
-            utils::string::from_string<decltype(montecarlo_rotation_norm)>(montecarlo_rotation_norm, s);
+            _parse_number(montecarlo_rotation_norm, s, param);
         else if (param == "montecarlo_temperature")
-            utils::string::from_string<decltype(montecarlo_temperature)>(montecarlo_temperature, s);
+            _parse_number(montecarlo_temperature, s, param);
         else
             logging::die("%s: unknown parameter '%s'", name.c_str(), param.c_str());
     }
@@ -790,13 +809,13 @@ class HydrogenBondSetting : public EnergySetting
         else if (param == "isostericitytwosided")
             _parse_bool(isostericitytwosided, s, param);
         else if (param == "isostericitydistance")
-            utils::string::from_string<decltype(isostericitydistance)>(isostericitydistance, s);
+            _parse_number(isostericitydistance, s, param);
         else if (param == "isostericitylambda")
-            utils::string::from_string<decltype(isostericitylambda)>(isostericitylambda, s);
+            _parse_number(isostericitylambda, s, param);
         else if (param == "isostericitydistancewidth")
-            utils::string::from_string<decltype(isostericitydistancewidth)>(isostericitydistancewidth, s);
+            _parse_number(isostericitydistancewidth, s, param);
         else if (param == "isostericitylambdawidth")
-            utils::string::from_string<decltype(isostericitylambdawidth)>(isostericitylambdawidth, s);
+            _parse_number(isostericitylambdawidth, s, param);
         else
             EnergySetting::setFromString(param, s);
     }
@@ -900,15 +919,15 @@ class PeptideBondSetting : public SettingBase
         else if (param == "bond")
             bond = s;
         else if (param == "stiffness")
-            utils::string::from_string<decltype(stiffness)>(stiffness, s);
+            _parse_number(stiffness, s, param);
         else if (param == "distance")
-            utils::string::from_string<decltype(distance)>(distance, s);
+            _parse_number(distance, s, param);
         else if (param == "weight")
-            utils::string::from_string<decltype(weight)>(weight, s);
+            _parse_number(weight, s, param);
         else if (param == "dwell")
-            utils::string::from_string<decltype(dwell)>(dwell, s);
+            _parse_number(dwell, s, param);
         else if (param == "ramp")
-            utils::string::from_string<decltype(ramp)>(ramp, s);
+            _parse_number(ramp, s, param);
         else if (param == "leaving")
             leaving = s;
         else if (param == "sites")

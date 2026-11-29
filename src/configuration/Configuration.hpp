@@ -117,55 +117,62 @@ class Configuration
         _register(dihedralnucleicsugar);
     }
 
+    // Writes every parameter as `group.name = value`, one per line, in a form
+    // the reader accepts back -- see the round trip in test-Configuration.
+    //
+    // `os` used to be honoured by the blank lines between groups and by
+    // NOTHING ELSE: all 27 groups printed to std::cout whatever stream was
+    // passed, so the dump could not be captured, compared, or written to a
+    // file. The parameter was there; the parameters were not.
     void print(std::ostream & os = std::cout) const
     {
-        sim.print();
+        sim.print(os);
         os << "\n";
-        steric.print();
+        steric.print(os);
         os << "\n";
-        spring.print();
+        spring.print(os);
         os << "\n";
-        hydrophobicity.print();
+        hydrophobicity.print(os);
         os << "\n";
-        hbond.print();
+        hbond.print(os);
         os << "\n";
-        peptidebond.print();
+        peptidebond.print(os);
         os << "\n";
-        electrostatic.print();
+        electrostatic.print(os);
         os << "\n";
-        imp.print();
+        imp.print(os);
         os << "\n";
-        ivector.print();
+        ivector.print(os);
         os << "\n";
-        viscosity.print();
-        thermostat.print();
-        scale14.print();
+        viscosity.print(os);
+        thermostat.print(os);
+        scale14.print(os);
         os << "\n";
-        pdbtraj.print();
+        pdbtraj.print(os);
         os << "\n";
-        xtctraj.print();
+        xtctraj.print(os);
         os << "\n";
-        csvsample.print();
+        csvsample.print(os);
         os << "\n";
-        electrostaticgrid.print();
+        electrostaticgrid.print(os);
         os << "\n";
-        densitygrid.print();
+        densitygrid.print(os);
         os << "\n";
-        probe.print();
+        probe.print(os);
         os << "\n";
-        rigidbody.print();
+        rigidbody.print(os);
         os << "\n";
-        dihedralphi.print();
+        dihedralphi.print(os);
         os << "\n";
-        dihedralpsi.print();
+        dihedralpsi.print(os);
         os << "\n";
-        dihedralomega.print();
+        dihedralomega.print(os);
         os << "\n";
-        dihedralchi.print();
-        dihedralplanarity.print();
-        dihedralnucleicbackbone.print();
-        dihedralnucleicchi.print();
-        dihedralnucleicsugar.print();
+        dihedralchi.print(os);
+        dihedralplanarity.print(os);
+        dihedralnucleicbackbone.print(os);
+        dihedralnucleicchi.print(os);
+        dihedralnucleicsugar.print(os);
         os << "\n";
     }
 
