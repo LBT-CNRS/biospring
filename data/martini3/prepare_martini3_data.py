@@ -222,6 +222,13 @@ def backbone(resname, position):
     return heavy, {BOTH: ["H"]}
 
 
+# The .nc stores a particle name in exactly this many characters:
+# PARTICLE_NAME_LENGTH in src/IO/SpnBuffer.h, which dimensions the file's own
+# `particlenames` variable. SpnBuffer fills it with strncpy, so a longer name
+# is truncated rather than refused -- see _grain_names, which keeps every name
+# inside it.
+PARTICLE_NAME_LENGTH = 5
+
 def labels_of(resname):
     """A residue's bead labels, in Martini's own order: BB, SC1, SC2..."""
     return ["BB"] + [label for label, _t, _c, _h, _hy in SIDECHAIN[resname]]
@@ -248,6 +255,22 @@ def _grain_names(resname):
       ZERO springs: the ring vertices of every PHE, TRP and TYR. A repeat
       inside a residue therefore takes a _2, _3 suffix.
 
+    * A name must FIT IN THE .nc. src/IO/SpnBuffer.h sets
+      PARTICLE_NAME_LENGTH = 5, a compile-time constant that dimensions the
+      file's own `particlenames` variable, and SpnBuffer copies a name into it
+      with strncpy: a longer name does not overflow, it is TRUNCATED, in
+      silence. "TP1dq_2", the second imidazolium bead of a PROTONATED
+      histidine, is seven characters and became "TP1dq" -- the name of the
+      FIRST one. Measured on 070's ubiquitin with its histidine renamed HIP,
+      which is all it takes: HIP SC2 kept 2 of the 3 springs martini3.rbody
+      prescribes and HIP SC3 got ZERO of its 3, a free particle held by
+      nothing but the non-bonded terms, with not one line in pdb2spn's log.
+      Same failure as the bare-type spelling above, and the same cause -- two
+      beads of one residue on one address -- reached through the file format
+      instead of through the .grp. So a suffixed name truncates its TYPE to
+      make room: TP1dq + "_2" is written "TP1_2", and the assertion below
+      refuses to emit a residue whose names are not distinct.
+
     * A name must NOT change with chain position. Martini's terminal
       backbone bead is Q5 where the interior one is P2/SP1/SP2/SP2a/P1, but
       the .rbody reverse lookup (RigidBodyBuilder::_translate) goes through
@@ -272,7 +295,23 @@ def _grain_names(resname):
     types += [btype for _l, btype, _c, _h, _hy in SIDECHAIN[resname]]
     for label, btype in zip(labels_of(resname), types):
         seen[btype] += 1
-        names[label] = btype if seen[btype] == 1 else "%s_%d" % (btype, seen[btype])
+        if seen[btype] == 1:
+            names[label] = btype
+        else:
+            suffix = "_%d" % seen[btype]
+            names[label] = btype[:PARTICLE_NAME_LENGTH - len(suffix)] + suffix
+    too_long = [n for n in names.values() if len(n) > PARTICLE_NAME_LENGTH]
+    if too_long:
+        raise AssertionError(
+            "%s: grain name(s) %s exceed PARTICLE_NAME_LENGTH = %d, so the .nc "
+            "would truncate them" % (resname, ", ".join(too_long),
+                                     PARTICLE_NAME_LENGTH))
+    if len(set(names.values())) != len(names):
+        raise AssertionError(
+            "%s: two beads would share a grain name (%s). A name is an address: "
+            "RigidBodyBuilder::_resolve_atom returns the FIRST particle bearing "
+            "it, so the second bead would get no spring, silently."
+            % (resname, ", ".join("%s=%s" % kv for kv in sorted(names.items()))))
     return names
 
 
