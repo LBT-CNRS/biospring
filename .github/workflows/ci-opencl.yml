@@ -1,0 +1,126 @@
+name: CI (OpenCL backend)
+
+# The one build configuration no other workflow covers.
+#
+# OPENCL_SUPPORT defaults to OFF and every other CI workflow leaves it there:
+# ci-linux.yml, ci-macos-homebrew.yml, ci-macos-macports.yml and ci-windows.yml
+# all configure without it. Nothing in CI had therefore ever compiled the
+# OpenCL backend -- neither the C++ that drives the device, nor the kernel
+# text, which is OpenCL C handed to the driver as a string and compiled at run
+# time, so no compiler sees it at all until a device is asked to build it.
+#
+# That matters more here than it would for an optional extra, because the
+# backend is a SECOND implementation of the force field: every term the CPU
+# computes, a kernel computes again. The two can only be kept equal by being
+# compared, which is what src/tests/test-SpringNetworkOpenCL.cpp does and what
+# no CI run had ever executed.
+#
+# Two runners, because they fail in different ways:
+#
+#   Linux + POCL. POCL is an OpenCL implementation that runs on the CPU, so a
+#   runner with no GPU still has a real device: the kernels are compiled by
+#   POCL's LLVM and the CPU/device comparisons really execute. This is the half
+#   with teeth.
+#
+#   macOS. Apple's OpenCL is a different header set -- the bundled cl.hpp takes
+#   <OpenCL/opencl.h> there and <CL/cl.h> everywhere else -- reached through a
+#   different compiler, and it is the platform the backend is developed on. A
+#   hosted macOS runner is a virtual machine and may expose no OpenCL device at
+#   all; the comparisons skip themselves when none answers, so this job
+#   guarantees the compile and the link, and the numbers only when a device is
+#   there.
+#
+# On every push, like ci-linux.yml and unlike the push-to-main workflows,
+# because the backend is developed on feature branches: a check that only ran
+# on main would not see the code until after it had landed.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  linux-pocl:
+    name: Linux (POCL, CPU device)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          # ocl-icd-opencl-dev is the Khronos ICD loader (libOpenCL.so, what
+          # find_package(OpenCL) links against); pocl-opencl-icd is the
+          # implementation that registers with it and provides the CPU device.
+          # Neither is useful without the other. libgl-dev is needed only
+          # because the bundled cl.hpp declares the OpenCL/OpenGL interop
+          # types, which makes CMakeLists require OpenGL alongside OpenCL.
+          sudo apt-get install -y cmake g++ libnetcdf-c++4-dev \
+            opencl-headers ocl-icd-opencl-dev pocl-opencl-icd clinfo libgl-dev
+
+      - name: Report the OpenCL platforms
+        run: clinfo --list
+
+      - name: Configure
+        run: >
+          cmake -S . -B build
+          -DBUILD_TESTING=ON
+          -DOPENCL_SUPPORT=ON
+          -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      # Split in two so the device half can be checked for silent skips. Every
+      # case in the OpenCL module calls GTEST_SKIP when no device answers, and
+      # a skipped GoogleTest case exits 0, which ctest counts as passed: a
+      # runner whose POCL failed to register would go green having compared
+      # nothing. That is the exact blind spot this workflow exists to close, so
+      # the skip message is treated as a failure here.
+      - name: Test the CPU/device comparison
+        run: |
+          set -o pipefail
+          ctest --test-dir build -V -R '^SpringNetworkOpenCL' 2>&1 | tee opencl.log
+          if grep -q 'no OpenCL device available' opencl.log; then
+            echo "::error::POCL registered no device: every CPU/device comparison skipped"
+            exit 1
+          fi
+
+      # The rest of the suite, once. It is the same set the other workflows
+      # run, plus the four AnalyticMembrane host/device cases, which ask for
+      # CL_DEVICE_TYPE_GPU specifically and so skip on a CPU-only runner.
+      - name: Test everything else
+        run: ctest --test-dir build --output-on-failure -E '^SpringNetworkOpenCL'
+
+  macos-apple:
+    name: macOS (Apple OpenCL)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install dependencies
+        run: brew install netcdf netcdf-cxx clinfo
+
+      - name: Report the OpenCL platforms
+        # Not a failure when it finds nothing: whether a hosted runner exposes
+        # Apple's OpenCL at all is not this project's to decide, and the log
+        # line is what tells a reader whether the comparisons below ran or
+        # skipped.
+        run: clinfo --list || true
+
+      - name: Configure
+        run: >
+          cmake -S . -B build
+          -DBUILD_TESTING=ON
+          -DOPENCL_SUPPORT=ON
+          -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
