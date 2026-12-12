@@ -1367,9 +1367,16 @@ void SpringNetworkOpenCL::idleRun()
     // host still does not stop: the device orders the two queues itself.
     if (_bondedpending)
         {
-        std::vector<cl::Event> bonded(1, _bondeddoneevent);
-        _err = _queue.enqueueWaitForEvents(bonded);
-        checkErr("enqueueWaitForEvents(bonded)");
+        // clEnqueueWaitForEvents is an OpenCL 1.0 call, deprecated since 1.1,
+        // and POCL does not implement it at all -- 13 of the 23 CPU/device
+        // comparisons died here on its CPU device, each one through checkErr's
+        // exit(). clEnqueueBarrierWithWaitList is the 1.2 replacement, with the
+        // same semantics: the QUEUE waits for the listed events, the host does
+        // not. Through the C API because the bundled cl.hpp predates 1.2 and
+        // binds only the deprecated forms.
+        const cl_event bonded = _bondeddoneevent();
+        _err = ::clEnqueueBarrierWithWaitList(_queue(), 1, &bonded, nullptr);
+        checkErr("clEnqueueBarrierWithWaitList(bonded)");
         _bondedpending = false;
         }
 
