@@ -804,9 +804,44 @@ void Reaction::_form(SpringNetwork & network, unsigned electrophile, unsigned nu
         here.push_back(network.getParticle(index).getPosition());
     std::vector<Vector3f> reference;
     const bool ramped = referenceGeometry(here, refname, _electrophilename, _nucleophilename, reference);
-    if (!ramped)
+
+    // A TWO-ATOM MESH IS A BOND, AND A BOND IS ONE NUMBER. referenceGeometry
+    // builds a peptide plane and nothing else -- it demands CA, the
+    // electrophile, O, +nucleophile and +CA by name -- so every other product
+    // fell through to "keep the length you were born at", and the POST block's
+    // declared LENGTH did nothing at all. With two atoms there is nothing to
+    // orient: the declared length IS the target, and it needs no construction.
+    //
+    // Deliberately NOT extended to three atoms or more here. Six points have
+    // fifteen pairwise distances, enough to fix them up to a reflection, and a
+    // table of them put omega 17.3 degrees off trans with the six atoms 0.195 A
+    // off coplanar -- because some of those pairs are internal to one residue,
+    // already sprung, and keep whatever length the structure gave them. Placing
+    // more than two atoms from declared coordinates has to BUILD from what is
+    // actually there, which is referenceGeometry's job to generalise.
+    float declaredlength = -1.0f;
+    if (_rule.mesh.size() == 2)
+    {
+        for (const io::ReactionInternal & internal : _rule.internals)
+        {
+            if (internal.label.size() != 2)
+                continue;
+            const bool same = (internal.label[0] == _rule.mesh[0] && internal.label[1] == _rule.mesh[1]) ||
+                              (internal.label[0] == _rule.mesh[1] && internal.label[1] == _rule.mesh[0]);
+            if (same)
+            {
+                declaredlength = internal.value;
+                break;
+            }
+        }
+    }
+
+    if (!ramped && declaredlength < 0.0f)
         logging::warning("Reaction '%s': its MESH does not name the atoms a peptide plane is built from "
-                         "(CA, %s, +%s, +CA), so its springs keep the length they were born at.",
+                         "(CA, %s, +%s, +CA), and declares no LENGTH this term can use on its own, so its springs "
+                         "keep the length they were born at. A two-atom MESH with a LENGTH over that same pair is "
+                         "drawn to it; anything larger needs the construction referenceGeometry does for a peptide "
+                         "plane and for nothing else yet.",
                          _rule.name.c_str(), _electrophilename.c_str(), _nucleophilename.c_str());
 
     for (size_t i = 0; i < resolved.size(); ++i)
@@ -829,7 +864,9 @@ void Reaction::_form(SpringNetwork & network, unsigned electrophile, unsigned nu
                 continue; // addSpring declined it
             bond.springs.push_back(network.getNumberOfSprings() - 1);
             bond.born.push_back(length);
-            bond.target.push_back(ramped ? (reference[i] - reference[j]).norm() : length);
+            bond.target.push_back(ramped                      ? (reference[i] - reference[j]).norm()
+                                  : declaredlength >= 0.0f ? declaredlength
+                                                           : length);
         }
     }
 

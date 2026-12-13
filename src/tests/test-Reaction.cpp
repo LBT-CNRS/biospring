@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <fstream>
 #include <string>
+#include <utility>
 
 #include "configuration/Configuration.hpp"
 #include "spn/Reaction.h"
@@ -829,6 +830,110 @@ TEST(PeptideBond, SaysSoWhenAStrokeNamesAPairThatCarriesNoSpring)
 
     ASSERT_EQ(network.getReaction().getNumberOfBonds(), 1u) << "the bond itself must still form";
     EXPECT_EQ(network.getReaction().getArmedEnergy(), 0.0) << "nothing should have been armed";
+}
+
+// ============================================================================
+// A TWO-ATOM PRODUCT: the declared LENGTH is the target
+// ============================================================================
+//
+// referenceGeometry builds a peptide plane and nothing else -- it demands CA,
+// the electrophile, O, +nucleophile and +CA by name -- so every other product
+// used to fall through to "keep the length you were born at" and the POST
+// block's LENGTH did nothing at all. With two atoms there is nothing to orient.
+//
+// Measured on guanylate kinase 1S4Q, whose SSBOND the structure declares and
+// this term re-forms from geometry alone: with the record, the bridge goes
+// 2.022 -> 2.033 -> 2.046 -> 2.049 A over its ramp; without it, 2.022 four
+// times. The declared 2.05 A is AMBER's S-S, and the structure measures 2.02.
+namespace
+{
+// Two sulfurs in different residues, far enough apart that no mesh ties them
+// and close enough that the gate fires on distance alone.
+class BridgeFile
+{
+  public:
+    explicit BridgeFile(bool withLength) : _path(biospring::tests::temp_path(".react"))
+    {
+        std::ofstream out(_path);
+        out << "REACTION bridge\n"
+            << "PRE\n"
+            << "ATOM     S1   SG\n"
+            << "ATOM     S2   SG\n"
+            << "PAIR     S1   S2\n"
+            << "DISTANCE 2.50\n"
+            << "WEIGHT   0\n"
+            << "DWELL    1\n"
+            << "POST\n";
+        if (withLength)
+            out << "LENGTH   S1   S2   2.05\n";
+        out << "MESH     S1   S2\n"
+            << "RAMP     20\n";
+    }
+    ~BridgeFile() { std::remove(_path.c_str()); }
+    const std::string & path() const { return _path; }
+
+  private:
+    std::string _path;
+};
+
+// Returns the equilibrium of the one spring the reaction made, or -1.
+float bridgeEquilibrium(spn::SpringNetwork & network, unsigned a, unsigned b)
+{
+    const auto neighbours = network.getParticle(a).getSpringNeighbors();
+    const auto held = neighbours.find(b);
+    if (held == neighbours.end() || held->second == nullptr)
+        return -1.0f;
+    return network.getSpring(held->second->getId()).getEquilibrium();
+}
+
+std::pair<float, unsigned> runBridge(spn::SpringNetwork & network, const std::string & path, unsigned steps)
+{
+    const unsigned s1 = place(network, "SG", 1, Vector3f(0.0f, 0.0f, 0.0f), "CYS");
+    const unsigned s2 = place(network, "SG", 2, Vector3f(2.20f, 0.0f, 0.0f), "CYS");
+    // One anchor each, so the sulfurs are not free points -- and NOTHING across,
+    // which is the bond the reaction has to make.
+    const unsigned c1 = place(network, "CB", 1, Vector3f(-1.8f, 0.0f, 0.0f), "CYS");
+    const unsigned c2 = place(network, "CB", 2, Vector3f(4.0f, 0.0f, 0.0f), "CYS");
+    network.addSpring(s1, c1, 1.8f, 650.0f);
+    network.addSpring(s2, c2, 1.8f, 650.0f);
+
+    configuration::Configuration config = configuration::defaultConfiguration();
+    config.sim.nbsteps = steps;
+    config.sim.timestep = 1.0;
+    config.spring.enable = true;
+    config.viscosity.enable = true;
+    config.viscosity.value = 0.5;
+    config.reaction.enable = true;
+    config.reaction.path = path;
+    config.reaction.group = "bridge";
+    config.reaction.stiffness = 1389.1;
+    network.setup(config);
+    network.run();
+    return {bridgeEquilibrium(network, s1, s2), network.getReaction().getNumberOfBonds()};
+}
+} // namespace
+
+TEST(PeptideBond, DrawsATwoAtomProductToItsDeclaredLength)
+{
+    BridgeFile rules(true);
+    spn::SpringNetwork network;
+    const auto [equilibrium, bonds] = runBridge(network, rules.path(), 60);
+
+    ASSERT_EQ(bonds, 1u) << "the bridge did not form at all";
+    EXPECT_NEAR(equilibrium, 2.05f, 1e-3f) << "the POST block's LENGTH was not used as the target";
+}
+
+// Without the record there is nothing to aim at, and the spring keeps the length
+// it was born at -- which is what every non-peptide product used to do whatever
+// its file declared.
+TEST(PeptideBond, KeepsItsBornLengthWhenNoLengthIsDeclared)
+{
+    BridgeFile rules(false);
+    spn::SpringNetwork network;
+    const auto [equilibrium, bonds] = runBridge(network, rules.path(), 60);
+
+    ASSERT_EQ(bonds, 1u);
+    EXPECT_NEAR(equilibrium, 2.20f, 1e-3f) << "it was born at 2.20 A and nothing should have moved it";
 }
 
 #ifdef OPENCL_SUPPORT
