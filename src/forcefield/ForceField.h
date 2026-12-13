@@ -183,6 +183,15 @@ class ForceField
     {
         return _hydrogenbondscale * hydrogen_bond_force_module(distance, welldepth, equilibrium, width);
     }
+    // The core repulsion's energy, measured from the cutoff its force is applied
+    // up to. The scale multiplies the SHIFTED well, so the energy stays zero at
+    // equilibrium whatever the scale is.
+    float computeHydrogenBondCoreRepulsionEnergy(float distance, float welldepth, float equilibrium,
+                                                 float width) const
+    {
+        return _hydrogenbondscale *
+               hydrogen_bond_core_repulsion_energy(distance, welldepth, equilibrium, width);
+    }
 
     // ================================================================================
     // Getters and setters

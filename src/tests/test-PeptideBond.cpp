@@ -8,6 +8,18 @@
 #include "configuration/Configuration.hpp"
 #include "spn/PeptideBond.h"
 #include "spn/SpringNetwork.h"
+// For the one test below that checks the device survives a bond forming with
+// the 1-4 factor on. test-SpringNetworkOpenCL.cpp's hasOpenCLDevice() sits in
+// its own anonymous namespace and the geometry builder this file needs is
+// ninety lines long, so the ten-line device probe is duplicated below rather
+// than the builder moved.
+//
+// Guarded, because this header and the cl:: types it brings in only exist when
+// the backend is built: unguarded, it broke every build configured without
+// OPENCL_SUPPORT, which is the default.
+#ifdef OPENCL_SUPPORT
+#include "SpringNetworkOpenCL.h"
+#endif // OPENCL_SUPPORT
 
 #include "TempPath.h"
 
@@ -74,7 +86,7 @@ struct Pair
 
 Pair build(spn::SpringNetwork & network, configuration::Configuration & config, const std::string & rules,
            float attack, bool inPlane, unsigned dwell, unsigned ramp, unsigned steps, bool ester = false,
-           const std::string & sites = "")
+           const std::string & sites = "", bool scale14 = false)
 {
     Pair idx;
     // Residue 1: the carbonyl, in the xy plane. C at the origin, O along -x-ish
@@ -151,6 +163,9 @@ Pair build(spn::SpringNetwork & network, configuration::Configuration & config, 
     tie(idx.h, idx.ca2);
 
     config = configuration::defaultConfiguration();
+    // Set BEFORE setup(), which is where the 1-4 set is derived from the mesh:
+    // a caller enabling it afterwards would get an empty set.
+    config.scale14.enable = scale14;
     config.sim.nbsteps = steps;
     config.sim.timestep = 1.0;
     config.spring.enable = true;
@@ -169,6 +184,38 @@ Pair build(spn::SpringNetwork & network, configuration::Configuration & config, 
     network.setup(config);
     return idx;
 }
+
+#ifdef OPENCL_SUPPORT
+// Duplicated from test-SpringNetworkOpenCL.cpp deliberately: see the include
+// note at the top.
+bool hasDevice()
+{
+    std::vector<cl::Platform> platforms;
+    try
+    {
+        cl::Platform::get(&platforms);
+    }
+    catch (...)
+    {
+        return false;
+    }
+    for (auto & platform : platforms)
+    {
+        std::vector<cl::Device> devices;
+        try
+        {
+            platform.getDevices(CL_DEVICE_TYPE_ALL, &devices);
+        }
+        catch (...)
+        {
+            continue;
+        }
+        if (!devices.empty())
+            return true;
+    }
+    return false;
+}
+#endif // OPENCL_SUPPORT
 
 } // namespace
 
@@ -593,3 +640,58 @@ TEST(PeptideBond, TakesItsAttackSiteFromItsOwnFileRatherThanTheHydrogenBondTable
 
     std::remove(sitepath.c_str());
 }
+
+#ifdef OPENCL_SUPPORT
+// THE DEVICE'S 1-4 LISTS MUST SURVIVE THE BOND, and nothing checked it.
+//
+// Forming a bond rewrites the bonded graph, so _reuploadSprings calls
+// computeOneFourCSR -- which delete[]s _onefourids, _onefouroffsets and
+// _onefourspan and allocates new ones. The three cl::Buffers over them were
+// created CL_MEM_USE_HOST_PTR, so not recreating them leaves the kernels
+// reading memory already returned to the allocator. On the all-atom 70S that
+// killed the server one step after "Peptide bond formed at step 31774"; on a
+// network this small a freed array is usually still readable, so the symptom
+// here is not a crash but a WRONG non-bonded energy, which is what this
+// asserts.
+//
+// It needs all three of OpenCL, scale14 and a rewrite at runtime, which is why
+// every other test and every example passed.
+TEST(PeptideBond, TheDeviceKeepsItsOneFourListsAcrossTheBond)
+{
+    if (!hasDevice())
+        GTEST_SKIP() << "no OpenCL device available on this machine";
+
+    const unsigned DWELL = 2, RAMP = 200, STEPS = 400;
+
+    spn::SpringNetwork cpu;
+    configuration::Configuration ccpu;
+    RulesFile rulescpu;
+    build(cpu, ccpu, rulescpu.path(), 2.8f, false, DWELL, RAMP, STEPS, true, "", true);
+    cpu.run();
+    ASSERT_EQ(cpu.getPeptideBonds().getNumberOfBonds(), 1u)
+        << "the CPU did not form the bond, so there is no rewrite to test";
+
+    SpringNetworkOpenCL gpu;
+    configuration::Configuration cgpu;
+    RulesFile rulesgpu;
+    build(gpu, cgpu, rulesgpu.path(), 2.8f, false, DWELL, RAMP, STEPS, true, "", true);
+    // Only worth comparing if there ARE 1-4 pairs to get wrong. Counted on the
+    // CPU network, which is built from the same call: SpringNetworkOpenCL keeps
+    // getNumberOfParticles() private, it holds _nbparticlesocl instead.
+    size_t pairs = 0;
+    for (unsigned i = 0; i < cpu.getNumberOfParticles(); ++i)
+        pairs += cpu.getParticle(i).getNumberOfOneFourPairs();
+    ASSERT_GT(pairs, 0u) << "no 1-4 pair in this mesh: the comparison would be vacuous";
+    gpu.run();
+
+    EXPECT_EQ(gpu.getPeptideBonds().getNumberOfBonds(), 1u) << "the device did not form the bond";
+    const float ss = std::max(std::abs(cpu.getStericEnergy()), 1.0f);
+    const float sc = std::max(std::abs(cpu.getElectrostaticEnergy()), 1.0f);
+    EXPECT_NEAR(gpu.getStericEnergy(), cpu.getStericEnergy(), 0.02f * ss)
+        << "steric after the rewrite: CPU " << cpu.getStericEnergy() << ", device "
+        << gpu.getStericEnergy();
+    EXPECT_NEAR(gpu.getElectrostaticEnergy(), cpu.getElectrostaticEnergy(), 0.02f * sc)
+        << "coulomb after the rewrite: CPU " << cpu.getElectrostaticEnergy() << ", device "
+        << gpu.getElectrostaticEnergy();
+}
+#endif // OPENCL_SUPPORT

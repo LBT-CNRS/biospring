@@ -170,3 +170,48 @@ TEST(Scale14, StericEnergyOfTheOneFourPairIsScaled)
     EXPECT_NEAR(energies[1] / energies[0], factor, 1.0e-5f)
         << "unscaled " << energies[0] << ", scaled " << energies[1];
 }
+
+// A mesh can be wrong the OTHER way: a rigid-body group covering a whole ring
+// springs its cross-ring pairs, and a sprung pair is excluded from every
+// non-bonded term, so the pair is deleted where AMBER would have halved it.
+// The factor cannot reach it, and nothing in the energies says so -- hence the
+// count, and the warning that goes with it.
+TEST(Scale14, ASprungOneFourPairIsCountedAndTheFactorCannotReachIt)
+{
+    const float factor = 0.5f;
+    float energies[2] = {0.0f, 0.0f};
+    size_t sprung[2] = {0, 0};
+    for (int pass = 0; pass < 2; pass++)
+    {
+        spn::SpringNetwork network;
+        buildChainOfFour(network);
+        network.addSpring(0, 3, -1.0f, 100.0f); // what a clique group would add
+        configuration::Configuration config = bareConfig(pass == 1);
+        config.scale14.steric = factor;
+        config.steric.enable = true;
+        config.steric.mode = "lennard-jones-12-6Amber";
+        config.steric.cutoff = 8.0;
+        network.setup(config);
+        network.run();
+        energies[pass] = network.getStericEnergy();
+        sprung[pass] = network.getNumberOfSprungOneFourPairs();
+    }
+    EXPECT_EQ(sprung[1], 1u) << "the sprung 1-4 pair was not counted";
+    EXPECT_EQ(sprung[0], 0u) << "nothing is perceived at all with the factor off";
+    // The pair is excluded, so the factor changes nothing -- and the chain has
+    // no other non-excluded pair, so both passes are zero.
+    EXPECT_FLOAT_EQ(energies[0], energies[1]);
+    EXPECT_FLOAT_EQ(energies[0], 0.0f) << "the sprung pair is still being evaluated";
+}
+
+// And the mesh the example ships: one group per ring vertex springs bonds and
+// angles only, so no 1-4 pair carries a spring and the count is zero.
+TEST(Scale14, ABondAndAngleMeshSpringsNoOneFourPair)
+{
+    spn::SpringNetwork network;
+    buildChainOfFour(network);
+    configuration::Configuration config = bareConfig(true);
+    network.setup(config);
+    EXPECT_EQ(network.getParticle(0).getNumberOfOneFourPairs(), 1u);
+    EXPECT_EQ(network.getNumberOfSprungOneFourPairs(), 0u);
+}

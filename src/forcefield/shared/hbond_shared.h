@@ -26,6 +26,32 @@ inline float biospring_hbond_energy(float distance, float welldepth, float equil
     return welldepth * one_minus_u * one_minus_u - welldepth;
 }
 
+/// THE CORE REPULSION's energy: the same well, measured from its CUTOFF.
+///
+/// The core repulsion applies the Morse FORCE only below the equilibrium
+/// distance -- the force is exactly zero there, so the cut is continuous, and the
+/// attractive range is left to whichever pair actually won each other's slot. Its
+/// potential must therefore be measured from that cut and not from infinity:
+///
+///     V(r) = E(r) - E(re) = E(r) + De = De (1 - u)^2
+///
+/// which is 0 at re and positive below it, as a repulsion's energy has to be.
+/// Booking E(r) instead reported between -De and 0 per pair -- an ATTRACTION the
+/// term does not exert, since no force is applied past re. Measured on 072's
+/// crystal structure, with the cone sites off, it was -898.43 kJ.mol-1 of a
+/// reported -1254.74, so the "Hydrogen bond energy" was not the energy of
+/// anything the model integrates: the sum of the bonds it actually held was
+/// -356.31. With the cone sites on, -832.10 of -1378.99 against -546.89 held,
+/// now reported as +53.00 and -493.89.
+///
+/// Reported energy only. No force changes, and no trajectory.
+/// @return Energy in kJ.mol-1: 0 at equilibrium, growing as r falls.
+inline float biospring_hbond_core_repulsion_energy(float distance, float welldepth, float equilibrium,
+                                                   float width)
+{
+    return biospring_hbond_energy(distance, welldepth, equilibrium, width) + welldepth;
+}
+
 /// dV/dr of the well above, in the "positive = attractive, on the FIRST
 /// particle" convention the rest of the code uses.
 /// @param convert Folded in by the caller rather than read from a global:

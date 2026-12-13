@@ -274,8 +274,8 @@ CommandLineArguments::CommandLineArguments(const std::string & name, const argpa
     : CommandLineArgumentsBase(name, description, version), pathTopology(""), pathForceField(""), pathGroup(""),
       pathRigidBody(""), pathsBondedInteraction(0), pathStaticHydrogenBond(""), pathOutputList(0), cutoff(-1.0),
       stiffness(1.0), charge(0.0), isStatic(false), addStaticDisulfide(false), ignoreDuplicates(false),
-      ignoreMissing(false), writePdbConect(false), bondStiffness(), dihedral(false), dihedralBackbone(false),
-      dihedralSidechain(false), dihedralPlanarity(false)
+      ignoreMissing(false), writePdbConect(false), dihedral(false), dihedralBackbone(false),
+      dihedralSidechain(false), dihedralPlanarity(false), bondStiffness()
 {
     argparse::Argument topology = argparse::Argument()
                                       .name_short("-s")

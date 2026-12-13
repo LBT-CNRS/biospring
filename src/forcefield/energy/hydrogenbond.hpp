@@ -34,6 +34,15 @@ inline float hydrogen_bond_energy(float distance, float wellDepth, float equilib
     return biospring_hbond_energy(distance, wellDepth, equilibrium, width);
 }
 
+/// The core repulsion's energy, measured from its cutoff rather than from
+/// infinity. See biospring_hbond_core_repulsion_energy for why.
+/// @return Energy in kJ.mol-1, zero at equilibrium and positive below it.
+inline float hydrogen_bond_core_repulsion_energy(float distance, float wellDepth, float equilibrium,
+                                                 float width)
+{
+    return biospring_hbond_core_repulsion_energy(distance, wellDepth, equilibrium, width);
+}
+
 /// @return dV/dr, i.e. the force module in the "self -> neighbor" convention
 ///     used throughout (positive = attractive), in kJ.mol-1.A-1. Multiply by
 ///     GLOBAL_SPRING_FORCE_CONVERT to use as a mechanical force module: the

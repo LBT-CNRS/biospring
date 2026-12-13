@@ -4,6 +4,7 @@
 #include <array>
 #include "configuration/Configuration.hpp"
 #include "spn/PeptideBond.h"
+#include "spn/PowerStroke.h"
 
 #include "forcefield/ForceField.h"
 #include "forcefield/membrane/MembraneSet.h"
@@ -528,6 +529,11 @@ class SpringNetwork
     /// scale14.enable is unset. Called from setup(), and again whenever the
     /// bonded topology is rewritten (PeptideBond).
     void rebuildOneFourPairs();
+    /// How many of the perceived 1-4 pairs carry a spring, as of the last
+    /// rebuildOneFourPairs(). Zero is what a bond-and-angle mesh gives; any
+    /// other number means the mesh is welding pairs AMBER leaves free, which
+    /// deletes them from the non-bonded terms instead of halving them.
+    size_t getNumberOfSprungOneFourPairs() const { return _nsprungonefour; }
     // Per-family runtime toggles for the torsions that -dihedral* already
     // decided, at build time, to apply. All eight default to enabled (see
     // defaultConfiguration()): an opt-OUT knob for isolating one family's
@@ -723,6 +729,8 @@ class SpringNetwork
     // Empty and disabled unless peptidebond.enable is on.
     const PeptideBondFormation & getPeptideBonds() const { return _peptidebond; }
     bool isPeptideBondEnabled() const { return _peptidebond.isEnabled(); }
+    const PowerStroke & getPowerStroke() const { return _powerstroke; }
+    bool isPowerStrokeEnabled() const { return _powerstroke.isEnabled(); }
 
     // Where a donor's hydrogen or an acceptor's lone pair points, as a unit
     // vector, or zero when it names no antecedent. `towards` selects the lobe.
@@ -788,6 +796,9 @@ class SpringNetwork
   private:
 
     bool _dihedralAxesBound = false;
+    /// Perceived 1-4 pairs that carry a spring; see
+    /// getNumberOfSprungOneFourPairs().
+    size_t _nsprungonefour = 0;
 
   public:
 
@@ -927,6 +938,10 @@ class SpringNetwork
     std::vector<Spring> _springs;
     // Stage two of making a covalent bond: see spn/PeptideBond.h.
     PeptideBondFormation _peptidebond;
+
+    // The motor's stroke: the equilibrium conformation moves and the
+    // network falls into it. See spn/PowerStroke.h.
+    PowerStroke _powerstroke;
     std::vector<unsigned> _staticsprings;
     std::vector<unsigned> _dynamicsprings;
 

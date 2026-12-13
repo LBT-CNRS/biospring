@@ -848,7 +848,27 @@ void SpringNetworkOpenCL::idleRun()
         checkErr("enqueueNDRangeKernel(torsion)");
         _bondeddoneevent = _event;
         _bondedpending = true;
-	_pendingevents.emplace_back(_event, &torsiontime);
+        _pendingevents.emplace_back(_event, &torsiontime);
+
+        // AND SUBMITTED, exactly as the springs are above. The enqueue just
+        // overwrote _bondeddoneevent with the torsion's event, and the join
+        // below makes _queue wait on it -- but the spec lets a queue wait on
+        // another queue's event only once the command behind it has been
+        // SUBMITTED, and enqueueing is not submitting. Without this, the
+        // torsion sat in the host's buffer until the next step's flush and
+        // _queue waited on an event the runtime was free to call undefined.
+        //
+        // MEASURED, so that nobody chases it twice: on this Apple device it
+        // changed nothing. 400 steps of the all-atom 70S, every energy at
+        // every step, with and without the flush: the two differ in the last
+        // printed digit of the steric and electrostatic terms -- and the SAME
+        // binary run twice differs by exactly as much (327 of 400 samples
+        // against 328 of 400), because the pair kernels accumulate in a
+        // non-deterministic order. The driver evidently submits on enqueue.
+        // This is correctness against the spec, not a fix for anything
+        // observable here, and flush() costs no synchronisation: it submits
+        // without blocking the host.
+        _queuebonded.flush();
         }
 
     // Steric, over its own cell list. Before Coulomb only because that is the
@@ -1496,7 +1516,8 @@ void SpringNetworkOpenCL::idleRun()
 	// a bond actually forms.
 	if (_peptidebond.update(*this, static_cast<unsigned>(_nbiter)) > 0)
 		_reuploadTopology();
-	else if (_peptidebond.isRamping(static_cast<unsigned>(_nbiter)))
+	else if (_peptidebond.isRamping(static_cast<unsigned>(_nbiter)) ||
+	         _powerstroke.isRamping(static_cast<unsigned>(_nbiter)))
 		_reuploadSprings(); // the rest lengths moved; the device holds a copy
 
 	// The insertion vector is a MEASUREMENT, not a force: it reads two
@@ -3070,6 +3091,21 @@ void SpringNetworkOpenCL::_reuploadTopology()
 
 void SpringNetworkOpenCL::_reuploadSprings()
 	{
+	// RELEASED BEFORE THEIR HOST MEMORY GOES. Every buffer below was created
+	// CL_MEM_USE_HOST_PTR over a host array that the three compute* calls are
+	// about to delete[] and reallocate, so dropping the last reference here --
+	// while the memory is still valid -- rather than by assigning over it after
+	// the free keeps the runtime from ever seeing a dangling host pointer.
+	// This is hygiene, not the fix for the abort that was being chased when it
+	// was written: that one was a double free of the 1-4 arrays in
+	// computeParticleToSpringIndexes, and the comment there says so.
+	_inSpringBuffer = cl::Buffer();
+	_inSpringIndexesBuffer = cl::Buffer();
+	_inSpringSpanBuffer = cl::Buffer();
+	_inOneFourBuffer = cl::Buffer();
+	_inOneFourIndexesBuffer = cl::Buffer();
+	_inOneFourSpanBuffer = cl::Buffer();
+
 	computeOpenCLSprings();
 	computeParticleToSpringIndexes();
 	// The bonded topology may have changed, so the 1-4 set with it.
@@ -3087,6 +3123,35 @@ void SpringNetworkOpenCL::_reuploadSprings()
 	_inSpringSpanBuffer = cl::Buffer(_context, CL_MEM_READ_ONLY | CL_MEM_USE_HOST_PTR,
 	                                 sizeof(unsigned) * _nbparticlesocl, _particlespringspan, &_err);
 	checkErr("Buffer(spring span, reuploaded)");
+
+	// AND THE 1-4 BUFFERS, which computeOneFourCSR has just invalidated.
+	//
+	// It begins by `delete[]`-ing _onefourids, _onefouroffsets and _onefourspan
+	// and allocating new ones, and the three buffers above them were created
+	// CL_MEM_USE_HOST_PTR over the OLD arrays. Leaving them is a use-after-free:
+	// the next step's kernels read memory that has been returned to the
+	// allocator. Recreating only the spring buffers here was the defect, and it
+	// needed all three of OpenCL, scale14 and a topology rewrite at runtime to
+	// show -- so it survived every example until a peptide bond formed on a
+	// --opencl run with scale14 on, which killed the server one step after
+	// "Peptide bond formed at step 31774".
+	//
+	// The guard mirrors the one at setup: with no 1-4 pairs the kernels get a
+	// null buffer and biospring_scale14_factor returns 1.0f without reading it.
+	// setArg runs once per step inside idleRun(), so recreating the buffer is
+	// enough -- the next step passes the new handle.
+	if (_nbonefourocl > 0)
+		{
+		_inOneFourBuffer = cl::Buffer(_context, CL_MEM_READ_ONLY | CL_MEM_USE_HOST_PTR,
+		                              sizeof(unsigned) * _nbonefourocl, _onefourids, &_err);
+		checkErr("Buffer(1-4 ids, reuploaded)");
+		_inOneFourIndexesBuffer = cl::Buffer(_context, CL_MEM_READ_ONLY | CL_MEM_USE_HOST_PTR,
+		                                     sizeof(int) * (_nbparticlesocl + 1), _onefouroffsets, &_err);
+		checkErr("Buffer(1-4 offsets, reuploaded)");
+		_inOneFourSpanBuffer = cl::Buffer(_context, CL_MEM_READ_ONLY | CL_MEM_USE_HOST_PTR,
+		                                  sizeof(unsigned) * _nbparticlesocl, _onefourspan, &_err);
+		checkErr("Buffer(1-4 span, reuploaded)");
+		}
 	}
 
 void SpringNetworkOpenCL::_readPositionsBack()
@@ -3298,20 +3363,16 @@ void SpringNetworkOpenCL::_warnAboutTermsTheDeviceIgnores() const
 	if (isHydrogenBondEnabled() && !getHydrogenBondGroups().empty())
 		add("the hydrogen bond table's GROUPs (its Morse parameters are one set per network here)");
 	if (isRigidBodyEnabled())       add("rigidbody");
-	// biospring.cl has no hydrogen bond code at all: not the Morse well, not
-	// the two-sided angular weight, not the per-step re-pairing. A .msp with
-	// hbond.enable = 1 run through --opencl is therefore a DIFFERENT model,
-	// and was silently so until this line -- the very thing this warning was
-	// written to stop.
-	// hbond is no longer listed: biospring.cl now carries the Morse well, the
-	// two-sided angular weight, the per-step re-pairing AND the core
-	// repulsion.
+	// The hydrogen bond itself is NOT on this list: biospring.cl carries the
+	// Morse well, the two-sided angular weight, the per-step re-pairing and the
+	// core repulsion.
 
 	if (!ignored.empty())
 		biospring::logging::warning(
 		    "OpenCL backend: %s enabled in the configuration but NOT evaluated on the device -- "
-		    "it computes springs, steric, Coulomb, hydrophobicity, damping, external forces and "
-		    "the integration, nothing else. The reported energies cover only what it evaluated.",
+		    "it computes springs, torsions, steric, Coulomb, the hydrogen bond with its pairing and "
+		    "core repulsion, hydrophobicity, a flat IMPALA membrane, damping, external forces and the "
+		    "integration. The reported energies cover only what it evaluated.",
 		    ignored.c_str());
 	}
 
@@ -3449,10 +3510,15 @@ void SpringNetworkOpenCL::computeParticleToSpringIndexes()
     // whose successor had no springs got an end index of -1 and contributed
     // nothing, and the last particle fell back to the PARTICLE count used as
     // a SPRING index. Offsets remove both cases rather than guarding them.
+    // ONLY THIS FUNCTION'S OWN TWO ARRAYS. It used to delete[] _onefourids,
+    // _onefouroffsets and _onefourspan as well -- which it does not own and
+    // never reallocates -- and left them dangling, so computeOneFourCSR, which
+    // runs right after and DOES own them, freed them a second time. At setup
+    // that is harmless because the three are still null from the constructor;
+    // on any LATER call it is a double free, and libmalloc aborts the process
+    // with no message at all. The later call is exactly a bonded-topology
+    // rewrite at runtime, i.e. a peptide bond forming on an --opencl run.
     delete[] _particletospringindexes;
-    delete[] _onefourids;
-    delete[] _onefouroffsets;
-    delete[] _onefourspan;
     delete[] _particlespringspan;
     _particletospringindexes = new int[_nbparticlesocl + 1];
     _particlespringspan = new unsigned[_nbparticlesocl];

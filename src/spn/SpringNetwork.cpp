@@ -1063,6 +1063,7 @@ void SpringNetwork::computeStepBAOAB()
     // that matters -- a bond forms because something is warm enough to bring
     // its two ends together, and a thermostat is how that is asked for.
     _peptidebond.update(*this, static_cast<unsigned>(_nbiter));
+    _powerstroke.update(*this, static_cast<unsigned>(_nbiter));
 
     if (isInsertionVectorEnabled())
         _updateInsertionVector();
@@ -1140,6 +1141,7 @@ void SpringNetwork::computeStep()
     // born at the length it already has, so it applies no force until the next
     // step evaluates it.
     _peptidebond.update(*this, static_cast<unsigned>(_nbiter));
+    _powerstroke.update(*this, static_cast<unsigned>(_nbiter));
 
     if (isInsertionVectorEnabled())
         _updateInsertionVector();
@@ -1735,6 +1737,7 @@ void SpringNetwork::setup(const configuration::Configuration & conf)
     // After the hydrogen bond term, whose out-of-plane lobe sites are what
     // brings a nucleophile into the attack conformation this then acts on.
     _peptidebond.setup(*this, conf.peptidebond);
+    _powerstroke.setup(*this, conf.powerstroke);
     _setupMembranes();
     _setupDensityGrid();
     _setupInsertionVector();
@@ -2493,6 +2496,7 @@ void SpringNetwork::rebuildOneFourPairs()
 {
     for (Particle & particle : _particles)
         particle.clearOneFourNeighbors();
+    _nsprungonefour = 0;
 
     if (!isScale14Enabled())
         return;
@@ -2584,6 +2588,17 @@ void SpringNetwork::rebuildOneFourPairs()
                     _particles[u].addToOneFourNeighbors(v);
                     _particles[v].addToOneFourNeighbors(u);
                     npair++;
+                    // THE OTHER WAY THE MESH CAN BE WRONG. A sprung pair is
+                    // excluded from every non-bonded term, so a mesh that
+                    // springs a 1-4 pair deletes it outright where AMBER only
+                    // halves it, and the factor never reaches it. That is what
+                    // a rigid-body group covering a whole ring does -- it
+                    // springs every pair it lists, cross-ring pairs included --
+                    // and it is silent: the pair is simply absent from the
+                    // energy. Counted here and reported below, because the
+                    // numbers it produces look perfectly reasonable.
+                    if (_particles[u].isInSpringNeighbors(v))
+                        _nsprungonefour++;
                 }
             }
         }
@@ -2599,8 +2614,16 @@ void SpringNetwork::rebuildOneFourPairs()
         if (!_particles[pair.first].isInSpringNeighbors(pair.second))
             nunsprung++;
 
-    logging::info("1-4 scaling: %zu bond(s) perceived, %zu 1-4 pair(s) scaled by %.4f (steric) and %.4f (coulomb).",
-                  nbond, npair, _config.scale14.steric, _config.scale14.coulomb);
+    logging::info("1-4 scaling: %zu bond(s) perceived, %zu 1-4 pair(s) scaled by %.4f (steric) and %.4f (coulomb), "
+                  "%zu of them sprung and therefore excluded.",
+                  nbond, npair, _config.scale14.steric, _config.scale14.coulomb, _nsprungonefour);
+    if (_nsprungonefour)
+        logging::warning("1-4 scaling: %zu of the %zu 1-4 pair(s) carry a spring, so they are excluded from the "
+                         "non-bonded terms entirely and the factor does not reach them -- AMBER halves such a pair, "
+                         "it does not delete it. A rigid-body group that covers a whole ring does this, since it "
+                         "springs every pair it lists; one group per ring VERTEX leaves AMBER's 1-4 pairs free. "
+                         "The energies are consistent either way, but they are not AMBER's.",
+                         _nsprungonefour, npair);
     if (nunsprung)
         logging::warning("1-4 scaling: %zu perceived bond/angle pair(s) carry no spring. The 1-4 set is derived from "
                          "the mesh, so this means the mesh is not a bond-and-angle graph -- a cutoff-built network, "

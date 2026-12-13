@@ -510,8 +510,12 @@ void Particle::addHydrogenBondCoreRepulsion(std::vector<DeferredNonbondedContrib
 
                 if (apply)
                 {
-                    const float pair_energy =
-                        ff->computeHydrogenBondEnergy(distance, mp.welldepth, mp.equilibrium, mp.width);
+                    // Measured from the cutoff this force is applied up to, not
+                    // from infinity: the full Morse energy is NEGATIVE here and
+                    // would report an attraction no force exerts. See
+                    // biospring_hbond_core_repulsion_energy.
+                    const float pair_energy = ff->computeHydrogenBondCoreRepulsionEnergy(
+                        distance, mp.welldepth, mp.equilibrium, mp.width);
                     f.normalize();
                     f = f * ff->computeHydrogenBondForceModule(distance, mp.welldepth, mp.equilibrium, mp.width);
                     addForce(f);

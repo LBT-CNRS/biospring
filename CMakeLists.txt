@@ -215,6 +215,7 @@ set(BIOSPRING_CORE_SOURCES
     src/spn/ParticleProperty.cpp
     src/spn/Spring.cpp
     src/spn/PeptideBond.cpp
+    src/spn/PowerStroke.cpp
     src/spn/SpringNetwork.cpp
     src/topology/Particle.cpp
     src/topology/ParticleCollection.cpp

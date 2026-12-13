@@ -286,7 +286,9 @@ CommandLineArguments::CommandLineArguments(const std::string & name, const argpa
         .argument_type(argparse::ArgumentType::BOOLEAN)
         .default_value("false")
         .description("Compute solvent accessible surfaces. Implied by impala.enable, which is the only "
-                     "force term that reads them; otherwise nothing does, so this is off by default.");
+                     "force term that reads them; otherwise nothing does, so this is off by default. Use "
+                     "--sasa-classifier biospring: the default classifier has no radius for an atom a "
+                     ".grp has renamed, and leaves every surface at zero.");
 
     argparse::Argument sasa_dynamic = argparse::Argument()
         .name_long("--sasa-dynamic")

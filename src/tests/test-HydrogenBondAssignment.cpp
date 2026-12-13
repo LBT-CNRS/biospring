@@ -4,7 +4,9 @@
 #include <string>
 
 #include "configuration/Configuration.hpp"
+#include "forcefield/energy/hydrogenbond.hpp"
 #include "spn/SpringNetwork.h"
+#include "topology/Topology.hpp"
 
 using namespace biospring;
 
@@ -245,4 +247,63 @@ TEST(HydrogenBondAssignment, nothing_is_released_when_the_spring_term_is_off)
     spn.computeForces();
 
     EXPECT_FALSE(spn.isSpringReleased(id));
+}
+
+// THE CORE REPULSION'S ENERGY IS A REPULSION'S, i.e. positive, and it is the
+// potential of the force the term actually applies.
+//
+// The core repulsion applies the Morse force only BELOW the equilibrium
+// distance. Its potential therefore has to vanish at that cut, not at infinity,
+// and it used to be booked as the full Morse energy -- between -De and 0 per
+// pair, an attraction for which no force is exerted. On 072's crystal structure
+// that was -832.10 kJ.mol-1 of a reported -1378.99, where the bonds the term
+// actually held summed to -546.89; it now reports +53.00 there.
+//
+// One donor and one acceptor at 2.0 A, which is INSIDE the equilibrium, so the
+// assignment leaves them unengaged -- the whole reported energy is then this one
+// pair's core repulsion and nothing else. No antecedent, so no angular weight is
+// in the way.
+TEST(HydrogenBond, theCoreRepulsionEnergyIsMeasuredFromItsCutoff)
+{
+    const float d = 2.0f;
+    spn::SpringNetwork spn;
+    {
+        topology::Topology top;
+        const std::array<std::array<float, 3>, 2> pos = {{{0.0f, 0.0f, 0.0f}, {d, 0.0f, 0.0f}}};
+        for (size_t i = 0; i < pos.size(); ++i)
+        {
+            topology::ParticleProperties p;
+            p.set_position(Vector3f(pos[i][0], pos[i][1], pos[i][2]));
+            p.set_mass(12.0f);
+            p.set_residue_id(static_cast<int>(i) + 1);
+            top.add_particle(topology::Particle(p));
+        }
+        top.to_spring_network(spn);
+    }
+    spn.getParticle(0).setDonorCapacity(1);
+    spn.getParticle(1).setAcceptorCapacity(1);
+
+    configuration::Configuration conf = configuration::defaultConfiguration();
+    conf.hbond.enable = true;
+    conf.hbond.cutoff = 7.0;
+    spn.setup(conf);
+    for (size_t i = 0; i < spn.getNumberOfParticles(); ++i)
+        spn.getParticle(i).resetForce();
+    spn.computeForces();
+
+    const forcefield::ForceField * ff = spn.getForceField();
+    const float De = ff->getHydrogenBondWellDepth();
+    const float re = ff->getHydrogenBondEquilibrium();
+    const float a = ff->getHydrogenBondWidth();
+    const float morse = forcefield::hydrogen_bond_energy(d, De, re, a);
+    const float core = forcefield::hydrogen_bond_core_repulsion_energy(d, De, re, a);
+
+    EXPECT_NEAR(core, morse + De, 1e-3f) << "the shift is not the well depth";
+    EXPECT_GT(core, 0.0f) << "a repulsion's energy is positive below its cutoff";
+    EXPECT_NEAR(forcefield::hydrogen_bond_core_repulsion_energy(re, De, re, a), 0.0f, 1e-3f)
+        << "it must vanish exactly where the force is cut off";
+    EXPECT_EQ(spn.getHydrogenBondCount(), 0u)
+        << "a pair inside the equilibrium is left to the core repulsion, not engaged";
+    EXPECT_NEAR(spn.getHydrogenBondEnergy(), core, 1e-2f)
+        << "the reported energy is the SHIFTED well; unshifted it would be " << morse;
 }
