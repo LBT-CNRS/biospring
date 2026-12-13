@@ -195,6 +195,7 @@ set(BIOSPRING_CORE_SOURCES
     src/IO/PeptideSiteRuleReader.cpp
     src/IO/PQRReader.cpp
     src/IO/PQRWriter.cpp
+    src/IO/ReactionRuleReader.cpp
     src/IO/ReduceRuleReader.cpp
     src/IO/RigidBodyRuleReader.cpp
     src/rigidbodygroup/RigidBodyRule.cpp

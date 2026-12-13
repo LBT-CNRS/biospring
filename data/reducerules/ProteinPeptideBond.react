@@ -1,0 +1,119 @@
+#A REACTION, in two templates: what must be true, and what becomes true.
+#Read by reaction.path.
+#
+#Records are flat, one keyword per line, as in a .bi.ff. PRE and POST switch
+#which template the records that follow belong to, and a record offered to the
+#wrong template is a read error -- not a silent no-op, which is how the .psite
+#this replaces let a half-filled table make a bond form MORE readily.
+#
+#  REACTION <name>
+#  PRE
+#    ATOM     <label> <name> [<pivot>]        the atoms the reaction needs
+#    SITE     <label> <antecedent> [[~|^]<plane>[:angle]]
+#    PAIR     <label> <label>                 the approach that is measured
+#    DISTANCE <A>
+#    WEIGHT   <0..1>
+#    DWELL    <steps>
+#    FREE     <label>
+#  POST
+#    LENGTH   <label> <label> <A>             the bond's own internal coordinates
+#    ANGLE    <label> <label> <label> <deg>
+#    TORSION  <label> <label> <label> <label> <deg>
+#    MESH     <label> ...                     the atoms sprung pairwise
+#    STROKE   <label> <label> <A>             work the reaction delivers
+#    ENERGY   <kJ/mol>                        what STROKE must be worth
+#    SLEEP    <name> ...                      what leaves, by chemical name
+#    RAMP     <steps>
+#
+#ATOMS ARE NAMED TWICE OVER. <name> is matched against the name the topology
+#carries, then against the name it carried before a .grp renamed it -- recorded
+#at build time and carried in the .nc, see spn::Particle::getOriginalName. That
+#second lookup is what lets this file say 'C' once where the .psite needed AC,
+#RC, NC and seventeen more: a group name is per residue, and a backbone spelled
+#AN in alanine and RN in arginine has nothing a wildcard could fold (see the
+#wildcard's removal in 5c6a1d4). <pivot> binds a label to another label's
+#residue, which the group names used to do implicitly -- without it 'CA' names
+#two different atoms here.
+
+REACTION peptide_bond
+
+PRE
+
+#The electrophile: a carbonyl carbon, with the oxygen that gives it a direction
+#and the alpha carbon that splits its two faces.
+ATOM     E     C
+ATOM     EO    O     E
+ATOM     ECA   CA    E
+
+#The nucleophile: a free amine nitrogen, its hydrogen and its alpha carbon.
+ATOM     N     N
+ATOM     NH    H     N
+ATOM     NCA   CA    N
+
+#Where the attack counts, one record per end. '^' leaves the (C, O, CA) plane
+#along its normal, so the two directions sit one per face at 75 degrees off the
+#base direction -- which is opposite C=O, and 105 degrees off the C=O axis.
+#That is the pi* lobe (Burgi & Dunitz, 1974); 1VY4's pre-attack state measures
+#100.6 degrees at 3.204 A. The nitrogen needs no plane: its lone pair is simply
+#opposite its only heavy neighbour.
+SITE     E     EO    ^ECA:75
+SITE     N     NCA
+
+PAIR     E     N
+DISTANCE 3.0
+WEIGHT   0.80
+DWELL    800
+FREE     N
+
+POST
+
+#THE PRODUCT'S GEOMETRY IS THREE NUMBERS, NOT FIFTEEN. Six points have fifteen
+#pairwise distances, enough to fix them up to a reflection, so a table of
+#fifteen determines omega completely -- and the first version of this was such a
+#table, from a fully idealised trans plane. It came out 17.3 degrees from trans
+#with the six atoms 0.195 A off coplanar, because six of the fifteen pairs are
+#internal to one residue or the other, already sprung, and keep whatever length
+#the structure gave them. The other nine were then set from a geometry those six
+#do not have, and the fifteen distances were not realisable by any arrangement
+#of six points at all.
+#
+#So only what describes the BOND is declared here, from Engh & Huber (1991), and
+#the mesh's rest lengths are BUILT from it with each residue keeping its own
+#geometry exactly. Making that one distance consistent took omega from 162.7 to
+#-174.2 degrees and the out-of-plane error from 0.195 to 0.049 A.
+LENGTH   E     N     1.329
+ANGLE    ECA   E     N     116.2
+ANGLE    E     N     NCA   121.7
+TORSION  ECA   E     N     NCA   180.0
+
+MESH     E     EO    ECA   N     NH    NCA
+
+#The leaving group is whatever is BONDED to the electrophile and named here --
+#not whatever sits in its residue. An aminoacyl-tRNA's leaving group is the 3'
+#oxygen of the tRNA, which belongs to the tRNA and not to the amino acid, so a
+#search of the electrophile's own residue could only ever express a free acid
+#losing its hydroxyl. In the order listed, and within a name by lowest index.
+SLEEP    OXT   O3'
+
+#THE WORK, AND WHY IT CANNOT BE ON THE MESH ABOVE. ENERGY scales every target
+#toward the length its spring actually has, by one factor lambda = sqrt(ENERGY /
+#raw), so that the sum of 1/2 k (r - r0)^2 lands on the declared figure. On a
+#MESH that is the very operation the paragraph above refutes: nine ramped
+#distances move by lambda while the six internal ones stay where the structure
+#put them, the fifteen stop being realisable by six points, and omega twists.
+#A mesh's rest lengths are therefore BUILT and never scaled.
+#
+#STROKE springs are not a rigid sub-geometry and carry no such condition, so
+#they are where a declared energy may legitimately land: the set that spans a
+#SOFT mode of the moving part, which the reaction's own product does not touch.
+#This peptide bond declares none -- forming it delivers exactly the work its
+#product geometry stores, Sum 1/2 k (r_born - r_ideal)^2, which is computed and
+#printed rather than asserted.
+#
+#A stroke is only worth its energy on a mode soft enough to yield. Measured on
+#one VirB2 subunit, nine springs across a 44-77/78-112 hinge: 50.00 kJ/mol armed
+#closed the hinge by 0.0007 A, because the fold's effective stiffness there is
+#1.4e6 kJ.mol-1.A-2. 50 kJ/mol over 2.65 A is 18.9 kJ.mol-1.A-1, so the mode has
+#to be softer than 7 kJ.mol-1.A-2 -- measured BEFORE, not after.
+
+RAMP     200

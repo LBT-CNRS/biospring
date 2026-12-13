@@ -46,6 +46,16 @@ file(COPY ${TEST_DATA_DIR}
     DESTINATION ${CMAKE_CURRENT_BINARY_DIR}
 )
 
+# The SHIPPED reaction templates, copied rather than duplicated: a second copy
+# under src/tests/data would drift from the one a run actually reads, and the
+# whole point of test-ReactionRuleReader's last case is that the file we ship
+# passes the reader we ship.
+file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/../../data/reducerules/ProteinPeptideBond.react
+    DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/data
+)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../data/reducerules/ProteinPeptideBond.react")
+
 function(add_test_module MODULE)
     add_executable(test-${MODULE} ${CMAKE_CURRENT_SOURCE_DIR}/test-${MODULE}.cpp)
     target_link_libraries(test-${MODULE} PRIVATE biospring-core GTest::gtest_main)
@@ -82,6 +92,7 @@ set(TEST_MODULES
     Reducer
     RigidBody
     RigidBodiesManager
+    ReactionRuleReader
     ReduceRuleReader
     HydrogenBondGroups
     HydrogenBondIsostericity
