@@ -308,3 +308,35 @@ TEST(ReactionRuleReader, ReadsTheShippedPeptideBondTemplates)
     EXPECT_NEAR(r->internals[2].value, 121.7f, 1e-4f) << "C-N-CA in deg";
     EXPECT_NEAR(r->internals[3].value, 180.0f, 1e-4f) << "omega: trans";
 }
+
+// AND THE OTHER SHIPPED TEMPLATE, whose point is that the format carries a
+// chemistry it was not shaped around: an in-line attack at a phosphorus, where
+// the carbonyl's face approach would be wrong.
+TEST(ReactionRuleReader, ReadsTheShippedNucleotideHydrolysisTemplates)
+{
+    io::ReactionRuleReader reader("data/NucleotideHydrolysis.react");
+    reader.read();
+
+    const io::ReactionRule * r = reader.rule("ntp_hydrolysis");
+    ASSERT_NE(r, nullptr);
+
+    EXPECT_EQ(r->pairFirst, "PG") << "the gamma phosphorus is attacked";
+    EXPECT_EQ(r->pairSecond, "W") << "by a water already in the network";
+    ASSERT_EQ(r->sites.size(), 2u);
+
+    // THE DIFFERENCE FROM A CARBONYL, pinned: no plane on the phosphorus. A
+    // carbonyl carbon is attacked on a face, off the (C, O, CA) plane, because
+    // that is where its pi* lobe is. A phosphorus has none: the attack is
+    // apical, straight down the axis of the bond that breaks, so the antecedent
+    // alone is the whole geometry.
+    EXPECT_TRUE(r->sites[0].antecedent2.empty()) << "a '^' plane here would be the wrong chemistry";
+    EXPECT_EQ(r->sites[0].antecedent, "O3B") << "the base direction is opposite the bond that breaks";
+
+    // And what leaves stays on the beta phosphorus: SLEEP looks among the atoms
+    // BONDED to the electrophile, wherever they live.
+    ASSERT_EQ(r->sleep.size(), 1u);
+    EXPECT_EQ(r->sleep[0], "O3B");
+
+    EXPECT_NEAR(r->internals[0].value, 1.61f, 1e-4f) << "the new P-O in A";
+    EXPECT_TRUE(r->stroke.empty());
+}

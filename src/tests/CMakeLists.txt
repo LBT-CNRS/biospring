@@ -50,11 +50,17 @@ file(COPY ${TEST_DATA_DIR}
 # under src/tests/data would drift from the one a run actually reads, and the
 # whole point of test-ReactionRuleReader's last case is that the file we ship
 # passes the reader we ship.
-file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/../../data/reducerules/ProteinPeptideBond.react
-    DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/data
+set(SHIPPED_REACTIONS
+    ProteinPeptideBond.react
+    NucleotideHydrolysis.react
 )
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../data/reducerules/ProteinPeptideBond.react")
+foreach(_react IN LISTS SHIPPED_REACTIONS)
+    file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/../../data/reducerules/${_react}
+        DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/data
+    )
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../data/reducerules/${_react}")
+endforeach()
 
 function(add_test_module MODULE)
     add_executable(test-${MODULE} ${CMAKE_CURRENT_SOURCE_DIR}/test-${MODULE}.cpp)

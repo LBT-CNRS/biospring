@@ -1,0 +1,75 @@
+#NTP hydrolysis: a water attacks the gamma phosphorus IN LINE with the bond that
+#breaks, and the terminal phosphate leaves. Read by reaction.path.
+#
+#ONE FILE FOR ATP AND GTP, and that is a property of the format, not laziness: a
+#label resolves on the ATOM NAME and there is no residue column, and ATP and GTP
+#carry the same phosphate names -- PA, PB, PG, O1A..O3G. Which also means the two
+#CANNOT be given different numbers here. If they ever need them, this file needs
+#a RESIDUE record that it does not have; said out loud rather than discovered.
+#
+#THE WATER MUST ALREADY BE THERE. A particle cannot appear at run time:
+#SpringNetwork::addParticle throws once any spring exists, because Spring holds
+#Particle REFERENCES into a std::vector that reallocates, and 48 device buffers
+#are created CL_MEM_USE_HOST_PTR over host arrays. So the attacking water is a
+#pre-declared spectator in the input -- which is also more honest, since a water
+#does not come from nowhere.
+
+REACTION ntp_hydrolysis
+
+PRE
+
+#The electrophile: the gamma phosphorus. Its antecedent is the BRIDGING oxygen
+#that leaves, so the base direction is opposite O3B -- and that is exactly the
+#apical trajectory an in-line attack at phosphorus needs.
+ATOM     PG    PG
+ATOM     O3B   O3B
+ATOM     O1G   O1G   PG
+ATOM     O2G   O2G   PG
+ATOM     O3G   O3G   PG
+
+#The nucleophile: a water oxygen already in the network, with one of its
+#hydrogens for a direction.
+ATOM     W     OW
+ATOM     WH    HW1   W
+
+#NO PLANE ON THE PHOSPHORUS, and that is the whole difference from a carbonyl. A
+#carbonyl carbon is attacked on a FACE, off the (C, O, CA) plane at 105 degrees
+#of the C=O axis, because that is where its pi* lobe is. A phosphorus has no such
+#lobe: the attack is APICAL, straight down the axis of the bond that breaks, so
+#a single antecedent is the whole geometry and a '^' here would be wrong.
+SITE     PG    O3B
+SITE     W     WH
+
+PAIR     PG    W
+
+#3.3 A: the attack distance for an associative phosphoryl transfer, looser than
+#the carbonyl's 3.0 because the phosphorus is bigger and its apical approach is
+#not screened by a face. MEASURE IT on the structure before trusting it.
+DISTANCE 3.3
+WEIGHT   0.80
+DWELL    800
+FREE     W
+REPEAT   0
+
+POST
+
+#The product: inorganic phosphate. Only the bond being made is declared, and the
+#rest is built from the phosphate as it actually is -- same reason as the peptide
+#plane, where a table of pairwise distances put omega 17.3 degrees off trans.
+#1.61 A is a phosphate P-O; the apical geometry leaves the new bond opposite the
+#one that broke, hence 180 degrees.
+LENGTH   PG    W     1.61
+ANGLE    O1G   PG    W     109.5
+TORSION  O3B   PG    W     WH    180.0
+
+MESH     PG    O1G   O2G   O3G   W
+
+#O3B DOES NOT LEAVE THE SYSTEM -- it stays on the beta phosphorus, and what
+#breaks is the PG-O3B spring (k = 1924.64 kJ.mol-1.A-2 in GTPAtomTorsion.bi.ff,
+#against 4393.2 for a terminal P-O). Exactly the aminoacyl-tRNA case: the
+#leaving group is looked for among the atoms BONDED to the electrophile, wherever
+#they live, so a search of PG's own residue would find it and a search of the
+#residue alone would not express an ester at all.
+SLEEP    O3B
+
+RAMP     200
