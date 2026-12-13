@@ -1,0 +1,16 @@
+#Rigid groups for a TIP3P water. Companion to water.grp and water.nbi.ff.
+#
+#Format: <name> <resname> <atoms...>, as ProteinAtomRigidGroups.rbody has it.
+#Every pair inside a group is sprung, so one group of three atoms gives three
+#springs: O-H1, O-H2 and H1-H2. The last one is what holds the H-O-H angle --
+#there is no angle term, so the 1-3 distance is the angle (see the .rbody mesh
+#coverage note: every valence angle needs a 1-3 pair in SOME group).
+#
+#WITHOUT THIS FILE the hydrogens are free points. The reduction keeps them --
+#water.grp types them -- but nothing joins them to their oxygen, so they fly off
+#under the first Coulomb force they meet and take the molecule's polarity with
+#them.
+#
+#ONE GROUP AND NOT THREE. A water is rigid: there is no torsion to leave free
+#and no hinge to express, so the three atoms are one body.
+W_HOH	HOH	O H1 H2

@@ -913,6 +913,7 @@ void Reaction::_form(SpringNetwork & network, unsigned electrophile, unsigned nu
                          "attempted again, but nothing holds its product.",
                          _rule.name.c_str());
 
+    _breakBonds(network, bond, electrophile, nucleophile, atomof);
     _armStroke(network, bond, electrophile, nucleophile, atomof);
 
     _addTorsions(network, electrophile, nucleophile);
@@ -1026,6 +1027,72 @@ unsigned Reaction::_markLeavingGroup(SpringNetwork & network, unsigned electroph
 // steric contact distance where the two no longer overlap, and only then let
 // go. Bond made and bond broken take the same 2000 steps, which is what makes
 // either of them integrable.
+// ONE BOND BROKEN, NAMED, and nothing else with it.
+//
+// SLEEP releases its atom from EVERY spring it carries. That is right for a
+// group that departs and wrong for a bridge: declaring SLEEP O3B on an NTP
+// hydrolysis released the bridging oxygen from all eight of its neighbours, the
+// beta phosphorus included, and left a correct inorganic phosphate beside a GDP
+// missing its terminal oxygen. What breaks in a hydrolysis is PG-O3B and only
+// that; the oxygen stays where it was.
+//
+// The springs go on the SAME ramp the leaving group's use -- drawn out to the
+// steric contact distance first, so breaking one costs nothing -- because that
+// is what they are: a bond let go of, just not a whole group.
+void Reaction::_breakBonds(SpringNetwork & network, Bond & bond, unsigned electrophile, unsigned nucleophile,
+                           const std::map<std::string, const io::ReactionAtom *> & atomof)
+{
+    if (_rule.breaks.empty())
+        return;
+
+    const unsigned own = _residueof[electrophile];
+    const unsigned next = _residueof[nucleophile];
+    const auto resolve = [&](const std::string & label) -> int
+    {
+        const auto entry = atomof.find(label);
+        if (entry == atomof.end())
+            return -1;
+        const io::ReactionAtom & atom = *entry->second;
+        const bool plus = (label == _rule.pairSecond) || (atom.pivot == _rule.pairSecond);
+        return _atomInResidue(network, plus ? next : own, atom.name);
+    };
+
+    unsigned broken = 0;
+    for (const io::ReactionBreak & declared : _rule.breaks)
+    {
+        const int a = resolve(declared.first);
+        const int b = resolve(declared.second);
+        if (a < 0 || b < 0)
+        {
+            logging::warning("Reaction '%s': BREAK %s %s -- one of the two is absent from this pair's residues, so "
+                             "that bond is not broken.",
+                             _rule.name.c_str(), declared.first.c_str(), declared.second.c_str());
+            continue;
+        }
+        const Particle & pa = network.getParticle(static_cast<unsigned>(a));
+        const Particle & pb = network.getParticle(static_cast<unsigned>(b));
+        const auto neighbours = pa.getSpringNeighbors();
+        const auto held = neighbours.find(static_cast<unsigned>(b));
+        if (held == neighbours.end() || held->second == nullptr)
+        {
+            logging::warning("Reaction '%s': BREAK %s %s names a pair that carries no spring, so there is no bond to "
+                             "break.",
+                             _rule.name.c_str(), declared.first.c_str(), declared.second.c_str());
+            continue;
+        }
+        const float now = (pa.getPosition() - pb.getPosition()).norm();
+        const float apart = pa.getRadius() + pb.getRadius();
+        bond.leaving.push_back(held->second->getId());
+        bond.leavingborn.push_back(now);
+        bond.leavingtarget.push_back(std::max(apart, now * 1.1f));
+        ++broken;
+    }
+    if (broken)
+        logging::info("Reaction '%s': %u declared bond(s) will be drawn out and broken, their atoms staying where "
+                      "they are.",
+                      _rule.name.c_str(), broken);
+}
+
 // THE WORK THE REACTION DELIVERS, armed by the reaction itself.
 //
 // A STROKE names springs that ALREADY EXIST and moves their equilibrium; it

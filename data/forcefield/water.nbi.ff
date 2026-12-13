@@ -1,0 +1,43 @@
+# .nbi.ff = non-bonded interaction parameters for a TIP3P water, which this
+# model had no type for at all. Companion to reducerules/water.grp; concatenate
+# with amber.nbi.ff (and with gtp.nbi.ff where a nucleotide is present).
+#
+#type	charge(e)	radius(A)	epsilon(kJ.mol-1)	mass(g.mol-1)	transferIMP(kJ.mol-1.A-2)	Hydrophobicity
+#
+# WHY A WHOLE MOLECULE AND NOT ONE BEAD. A hydrolysis SPLITS water: the oxygen
+# attacks and a proton leaves with the departing group. A single bead has
+# nothing to split, so it cannot express the reaction at all -- and it would
+# force a choice between a neutral grain, which loses the polarity, and an
+# oxygen's charge on a whole molecule, which is an ion. Three particles take
+# TIP3P's own charges, -0.834 and +0.417 twice, and the molecule is neutral.
+#
+# EVERY NUMBER BELOW IS THE REPOSITORY'S OWN, converted, not invented. The
+# legacy per-property tables already carried the TIP3P types -- see
+# typetoradius.txt, typetoepsilon.txt, typetomass.txt, typetotransfer.txt and
+# typetodesc.txt, which spells them "oxygen in TIP3P water" and "H in TIP3P
+# water". Those tables are in kcal.mol-1 and this file is in kJ.mol-1; the
+# factor is 4.184, checked on a type present in both: O's epsilon of 0.2100 kcal
+# times 4.184 is 0.878640, which is exactly what AO carries here.
+#
+#   OW  radius 1.7683 A, epsilon 0.1520 kcal -> 0.635968 kJ, mass 16.00,
+#       transfer 0.0403 kcal -> 0.168615 kJ
+#   HW  mass 1.008, transfer 0.0362 kcal -> 0.151461 kJ
+#
+# THE HYDROGENS DO NOT TAKE TIP3P's RADIUS AND EPSILON, which are 0 and 0. That
+# is the exact condition 2a8f763 proved divergent: BioSpring excludes only the
+# pairs its SPRING network joins, so no pair of atoms in two different residues
+# is ever excluded, and a hydrogen at +0.417 e facing a carboxylate at -0.80 e
+# with no repulsion makes the Coulomb term diverge as 1/r while the springs only
+# grow as r. The run reached 3.2e21 kJ/mol of spring energy at 4, 3, 2, 1 and
+# 0.5 fs alike. The hydroxyl hydrogens were given AMBER's amide-hydrogen floor
+# instead -- R* 0.6 A, epsilon 0.065689 kJ/mol -- and these take the same, for
+# the same reason. Their transfer value, 0.151461, is already what SHG, THG1 and
+# YHH carry, because those were derived from HW's.
+#
+# TWO HYDROGEN TYPES AND NOT ONE, which is not clerical: two atoms of ONE
+# residue sharing a .grp type means the second gets no spring at all, in
+# silence. wHW1 and wHW2 carry identical parameters and exist only to be
+# distinct.
+wOW	-0.834	1.7683	0.635968	16.00	0.168615	0.0
+wHW1	0.417	0.6	0.065689	1.008	0.151461	0.0
+wHW2	0.417	0.6	0.065689	1.008	0.151461	0.0

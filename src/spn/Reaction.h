@@ -149,6 +149,8 @@ class Reaction
     unsigned _markLeavingGroup(SpringNetwork & network, unsigned electrophile, Bond & bond);
 
     void _form(SpringNetwork & network, unsigned electrophile, unsigned nucleophile, unsigned iteration);
+    void _breakBonds(SpringNetwork & network, Bond & bond, unsigned electrophile, unsigned nucleophile,
+                     const std::map<std::string, const io::ReactionAtom *> & atomof);
     void _armStroke(SpringNetwork & network, Bond & bond, unsigned electrophile, unsigned nucleophile,
                     const std::map<std::string, const io::ReactionAtom *> & atomof);
     void _advanceRamps(SpringNetwork & network, unsigned iteration);

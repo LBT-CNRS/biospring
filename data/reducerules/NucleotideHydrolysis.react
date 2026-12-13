@@ -64,12 +64,17 @@ TORSION  O3B   PG    W     WH    180.0
 
 MESH     PG    O1G   O2G   O3G   W
 
-#O3B DOES NOT LEAVE THE SYSTEM -- it stays on the beta phosphorus, and what
-#breaks is the PG-O3B spring (k = 1924.64 kJ.mol-1.A-2 in GTPAtomTorsion.bi.ff,
-#against 4393.2 for a terminal P-O). Exactly the aminoacyl-tRNA case: the
-#leaving group is looked for among the atoms BONDED to the electrophile, wherever
-#they live, so a search of PG's own residue would find it and a search of the
-#residue alone would not express an ester at all.
-SLEEP    O3B
+#BREAK AND NOT SLEEP, and the difference is the product. O3B does NOT leave the
+#system: it stays on the beta phosphorus and becomes GDP's terminal oxygen. What
+#breaks is the PG-O3B spring alone (k = 1924.64 kJ.mol-1.A-2 in
+#GTPAtomTorsion.bi.ff, against 4393.2 for a terminal P-O).
+#
+#SLEEP would be wrong here, and measured wrong: it releases its atom from EVERY
+#spring it carries, which is right for a group that departs -- a free acid's OXT,
+#an aminoacyl-tRNA's O3' -- and wrong for a bridge. Declared as `SLEEP O3B` on
+#Ras this broke all EIGHT of the oxygen's springs, PB included, and left a
+#correct inorganic phosphate beside a GDP missing its terminal oxygen. With
+#BREAK it is one.
+BREAK    PG    O3B
 
 RAMP     200

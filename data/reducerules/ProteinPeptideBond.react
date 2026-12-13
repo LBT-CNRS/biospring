@@ -24,6 +24,7 @@
 #    MESH     <label> ...                     the atoms sprung pairwise
 #    STROKE   <label> <label> <A>             work the reaction delivers
 #    ENERGY   <kJ/mol>                        what STROKE must be worth
+#    BREAK    <label> <label>               one bond, and nothing else with it
 #    SLEEP    <name> ...                      what leaves, by chemical name
 #    RAMP     <steps>
 #

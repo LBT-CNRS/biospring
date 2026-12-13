@@ -332,10 +332,14 @@ TEST(ReactionRuleReader, ReadsTheShippedNucleotideHydrolysisTemplates)
     EXPECT_TRUE(r->sites[0].antecedent2.empty()) << "a '^' plane here would be the wrong chemistry";
     EXPECT_EQ(r->sites[0].antecedent, "O3B") << "the base direction is opposite the bond that breaks";
 
-    // And what leaves stays on the beta phosphorus: SLEEP looks among the atoms
-    // BONDED to the electrophile, wherever they live.
-    ASSERT_EQ(r->sleep.size(), 1u);
-    EXPECT_EQ(r->sleep[0], "O3B");
+    // THE BRIDGE STAYS, so it is a BREAK and not a SLEEP. O3B does not leave the
+    // system: it remains on the beta phosphorus and becomes GDP's terminal
+    // oxygen, and only the PG-O3B bond is let go of. Declared as SLEEP on Ras
+    // this released the oxygen from all EIGHT of its springs, PB included.
+    EXPECT_TRUE(r->sleep.empty()) << "a bridging oxygen is not a leaving group";
+    ASSERT_EQ(r->breaks.size(), 1u);
+    EXPECT_EQ(r->breaks[0].first, "PG");
+    EXPECT_EQ(r->breaks[0].second, "O3B");
 
     EXPECT_NEAR(r->internals[0].value, 1.61f, 1e-4f) << "the new P-O in A";
     EXPECT_TRUE(r->stroke.empty());
@@ -377,4 +381,39 @@ TEST(ReactionRuleReader, RefusesTwoResiduesOnOneLabel)
     ReactionFile file("REACTION r\nPRE\nATOM E O\nRESIDUE E HOH\nRESIDUE E GTP\n");
     io::ReactionRuleReader reader(file.path());
     EXPECT_DEATH(reader.read(), "already has a RESIDUE");
+}
+
+// BREAK IS NOT SLEEP, and conflating them makes the wrong molecule. SLEEP
+// releases its atom from every spring it carries; BREAK releases one named bond
+// and leaves the atom where it is. On an NTP hydrolysis the bridging oxygen
+// stays on the beta phosphorus and becomes GDP's terminal oxygen -- declared as
+// SLEEP it lost all eight of its springs instead of one.
+TEST(ReactionRuleReader, ReadsABondToBreakByItsTwoLabels)
+{
+    ReactionFile file("REACTION hydrolysis\n"
+                      "PRE\n"
+                      "ATOM     PG   PG\n"
+                      "ATOM     O3B  O3B\n"
+                      "ATOM     W    O\n"
+                      "PAIR     PG   W\n"
+                      "DISTANCE 4.0\n"
+                      "POST\n"
+                      "MESH     PG   W\n"
+                      "BREAK    PG   O3B\n");
+    io::ReactionRuleReader reader(file.path());
+    reader.read();
+
+    const io::ReactionRule * r = reader.rule("hydrolysis");
+    ASSERT_NE(r, nullptr);
+    ASSERT_EQ(r->breaks.size(), 1u);
+    EXPECT_EQ(r->breaks[0].first, "PG");
+    EXPECT_EQ(r->breaks[0].second, "O3B");
+    EXPECT_TRUE(r->sleep.empty()) << "a bond to break is not a group that leaves";
+}
+
+TEST(ReactionRuleReader, RefusesABreakOnALabelNoAtomDeclares)
+{
+    ReactionFile file("REACTION r\nPRE\nATOM E C\nATOM N N\nPAIR E N\nPOST\nMESH E N\nBREAK E Z\n");
+    io::ReactionRuleReader reader(file.path());
+    EXPECT_DEATH(reader.read(), "which no ATOM declares");
 }

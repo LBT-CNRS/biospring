@@ -1,0 +1,16 @@
+#Atom-to-type mapping for a TIP3P water. Companion to forcefield/water.nbi.ff.
+#
+#Format: <type> <resname> <atomname>, as amber.grp has it.
+#
+#A CRYSTALLOGRAPHIC WATER HAS NO HYDROGENS: at the resolutions these structures
+#are solved at, only the oxygen is placed. They have to be added before this
+#file matches anything -- pdbfixer's addMissingHydrogens does it from the heavy
+#atom and the local hydrogen-bond network -- and they are named H1 and H2 by
+#that tool and by the PDB's own convention for HOH.
+#
+#TWO TYPES FOR TWO HYDROGENS. Two atoms of one residue sharing a type means the
+#second gets NO spring, in silence, so wHW1 and wHW2 are distinct although their
+#parameters are identical.
+wOW	HOH	O
+wHW1	HOH	H1
+wHW2	HOH	H2

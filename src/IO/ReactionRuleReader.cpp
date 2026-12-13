@@ -118,7 +118,8 @@ void ReactionRuleReader::_parse_line(const std::string & line, size_t line_id)
                         keyword == "WEIGHT" || keyword == "DWELL" || keyword == "FREE" ||
                         keyword == "REPEAT" || keyword == "RESIDUE");
     const bool isPost = (keyword == "LENGTH" || keyword == "ANGLE" || keyword == "TORSION" || keyword == "MESH" ||
-                         keyword == "STROKE" || keyword == "ENERGY" || keyword == "SLEEP" || keyword == "RAMP");
+                         keyword == "STROKE" || keyword == "ENERGY" || keyword == "SLEEP" ||
+                         keyword == "BREAK" || keyword == "RAMP");
     if (!isPre && !isPost)
         logging::die("ReactionRuleReader: line %d: unknown record '%s'", static_cast<int>(line_id), tokens[0].c_str());
     if (_section == Section::None)
@@ -261,6 +262,14 @@ void ReactionRuleReader::_parse_line(const std::string & line, size_t line_id)
         expect(tokens, 2, "ENERGY <kJ/mol>", line_id);
         rule.energy = static_cast<double>(asFloat(tokens[1], "ENERGY", line_id));
     }
+    else if (keyword == "BREAK")
+    {
+        expect(tokens, 3, "BREAK <label> <label>", line_id);
+        ReactionBreak b;
+        b.first = tokens[1];
+        b.second = tokens[2];
+        rule.breaks.push_back(b);
+    }
     else if (keyword == "SLEEP")
     {
         if (tokens.size() < 2)
@@ -314,6 +323,11 @@ void ReactionRuleReader::_validate(const ReactionRule & rule, size_t line_id) co
     {
         require(s.first, "STROKE");
         require(s.second, "STROKE");
+    }
+    for (const ReactionBreak & b : rule.breaks)
+    {
+        require(b.first, "BREAK");
+        require(b.second, "BREAK");
     }
 
     // THE .psite's TRAP, REFUSED HERE. Its angular factor was skipped when a

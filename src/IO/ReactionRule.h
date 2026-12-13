@@ -67,6 +67,22 @@ struct ReactionStroke
     float rest = 0.0f; // A
 };
 
+// ONE BOND THE REACTION BREAKS, named by the two labels it joins.
+//
+// NOT THE SAME THING AS A LEAVING GROUP, and conflating them produces the wrong
+// molecule. SLEEP releases the named atom from EVERYTHING, which is right for a
+// group that departs -- a free acid's OXT, an aminoacyl-tRNA's O3' -- and wrong
+// for a BRIDGE. In an NTP hydrolysis the bond that breaks is PG-O3B and the
+// bridging oxygen STAYS on the beta phosphorus, where it becomes GDP's terminal
+// oxygen. Declared as SLEEP O3B instead, it was released from all eight of its
+// neighbours, PB included, and the product was an inorganic phosphate beside a
+// GDP missing its terminal oxygen.
+struct ReactionBreak
+{
+    std::string first;
+    std::string second;
+};
+
 struct ReactionRule
 {
     std::string name;
@@ -91,6 +107,7 @@ struct ReactionRule
     std::vector<std::string> mesh; // sprung pairwise
     std::vector<ReactionStroke> stroke;
     double energy = 0.0; // kJ/mol the stroke must be worth; 0 takes it as written
+    std::vector<ReactionBreak> breaks;
     std::vector<std::string> sleep;
     unsigned ramp = 0; // steps the targets travel over
 
