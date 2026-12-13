@@ -52,6 +52,10 @@ ATOM     ECA   CA    E
 ATOM     N     N
 ATOM     NH    H     N
 ATOM     NCA   CA    N
+#The carboxylate's second oxygen, which the proton that leaves the nitrogen goes
+#to. Declared because BOND needs it: the reader refuses a label no ATOM names,
+#which is how this very omission was caught.
+ATOM     OXT   OXT   E
 
 #Where the attack counts, one record per end. '^' leaves the (C, O, CA) plane
 #along its normal, so the two directions sit one per face at 75 degrees off the
@@ -60,7 +64,22 @@ ATOM     NCA   CA    N
 #100.6 degrees at 3.204 A. The nitrogen needs no plane: its lone pair is simply
 #opposite its only heavy neighbour.
 SITE     E     EO    ^ECA:75
-SITE     N     NCA
+#AND THE NUCLEOPHILE'S ORIENTATION IS NOT A CRITERION, for the same reason the
+#water's is not in the nucleotide template. 'SITE N NCA' took ONE antecedent
+#where an amine nitrogen has three substituents, so the direction it produced --
+#simply the opposite of CA -- is not where the lone pair is. Measured on a
+#Burgi-Dunitz approach it comes out 136.6 degrees from the carbon, a factor of
+#exactly 0.0000, which no configuration could ever clear. And a terminal amine
+#spins about its own C-N bond, so even the right direction would be a thermal
+#variable rather than a property of the site; an ammonium, which is what an
+#N-terminus is at neutral pH, has no lone pair at all and has to lose a proton
+#before it can attack.
+#
+#What remains is the one thing that IS geometry: the face the carbonyl offers.
+#SITE E EO ^ECA:75 puts it 105.0 degrees off the C=O axis, which is the
+#Burgi-Dunitz trajectory (~107), and its target sits 2.7 A from where the
+#nitrogen actually is in 1CRN's own bond. That is the gate.
+FREEROTOR N
 
 PAIR     E     N
 DISTANCE 3.0
@@ -104,6 +123,36 @@ MESH     E     EO    ECA   N     NH    NCA
 #search of the electrophile's own residue could only ever express a free acid
 #losing its hydroxyl. In the order listed, and within a name by lowest index.
 SLEEP    OXT   O3'
+
+#AND THE PROTON THAT LEAVES THE NITROGEN. Without this the product's nitrogen
+#keeps every hydrogen it arrived with and gains the carbonyl carbon as well: it
+#comes out pentavalent, and the amide is not an amide. Measured defect, not a
+#suspicion.
+#
+#  R-COO(-) + H2N-R'  ->  R-CO-NH-R' + OH(-)
+#
+#One proton moves from the amine to the oxygen that departs, which balances:
+#both sides carry one carbon, two oxygens, one nitrogen and two of those
+#hydrogens. The acceptor is OXT, and it is reachable because it sits in the
+#ELECTROPHILE'S OWN residue -- the aminoacyl here is modelled as a free
+#carboxyl, so the leaving oxygen is the glycine's own OXT and not a ribose
+#oxygen one residue away. BOND runs before the leaving group is drawn out, and
+#_markLeavingGroup only breaks springs inside OXT's own residue, so this one,
+#which reaches into the other, survives on purpose.
+BREAK    N     NH
+BOND     NH    OXT   0.96
+
+#NO CHARGE RECORDS HERE, AND THAT IS MEASURED RATHER THAN FORGOTTEN. In this
+#force field the backbone charges are per residue: the amide nitrogen takes four
+#distinct values across the 21 types shipped in data/forcefield/amber.nbi.ff
+#(-0.4157 e on 16 of them, -0.5163 on two, -0.3479 on two, -0.2548 on one) and
+#the amide hydrogen three. A literal in a GENERIC template would therefore be
+#right for 16 residues and wrong for five, which is worse than leaving the
+#reactant value in place, because it would look deliberate. What this wants is
+#a record that changes an atom's TYPE and lets the force field supply the
+#charge, radius and epsilon together; the nucleotide template, whose atoms have
+#one type each, declares its charges directly and the engine checks that they
+#conserve.
 
 #THE WORK, AND WHY IT CANNOT BE ON THE MESH ABOVE. ENERGY scales every target
 #toward the length its spring actually has, by one factor lambda = sqrt(ENERGY /

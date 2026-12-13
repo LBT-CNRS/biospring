@@ -295,12 +295,38 @@ TEST(ReactionRuleReader, ReadsTheShippedPeptideBondTemplates)
     const io::ReactionRule * r = reader.rule("peptide_bond");
     ASSERT_NE(r, nullptr);
 
-    EXPECT_EQ(r->atoms.size(), 6u) << "the peptide plane's six atoms";
-    EXPECT_EQ(r->sites.size(), 2u) << "one site per end of the PAIR, both required by WEIGHT";
+    EXPECT_EQ(r->atoms.size(), 7u) << "the peptide plane's six atoms, and the oxygen the proton leaves for";
     EXPECT_EQ(r->mesh.size(), 6u);
     EXPECT_EQ(r->internals.size(), 4u) << "C-N, two angles and omega: the bond's own coordinates and nothing else";
     EXPECT_TRUE(r->stroke.empty()) << "this reaction delivers what its product geometry stores";
     EXPECT_EQ(r->energy, 0.0);
+
+    // ONE SITE, NOT TWO. The gate is the carbonyl's Burgi-Dunitz face and
+    // nothing else: 'SITE N NCA' took one antecedent where an amine nitrogen has
+    // three substituents, and the direction it produced measured 136.6 degrees
+    // from the carbon on an approach -- a factor of exactly 0.0000, which no
+    // configuration could clear. A terminal amine also spins about its own C-N
+    // bond, so even the right direction would be thermal rather than geometric.
+    ASSERT_EQ(r->sites.size(), 1u) << "the carbonyl's face is the whole gate";
+    EXPECT_EQ(r->sites[0].label, "E");
+    ASSERT_EQ(r->freeRotors.size(), 1u);
+    EXPECT_EQ(r->freeRotors[0], "N") << "declared free, so a SITE merely forgotten is still refused";
+
+    // AND THE WATER LEAVES, which is the half that forming a bond does not do.
+    // Without it the nitrogen keeps every hydrogen it arrived with and gains the
+    // carbonyl carbon: pentavalent, and the amide is not an amide.
+    ASSERT_EQ(r->breaks.size(), 1u);
+    EXPECT_EQ(r->breaks[0].first, "N");
+    EXPECT_EQ(r->breaks[0].second, "NH");
+    ASSERT_EQ(r->bonds.size(), 1u);
+    EXPECT_EQ(r->bonds[0].first, "NH");
+    EXPECT_EQ(r->bonds[0].second, "OXT") << "the proton lands on the oxygen that departs";
+
+    // NO CHARGE RECORDS, and that is measured rather than forgotten: in this
+    // force field the amide nitrogen takes four distinct values across the 21
+    // residue types shipped, so a literal in a GENERIC template would be right
+    // for 16 of them and wrong for five.
+    EXPECT_TRUE(r->charges.empty()) << "per-residue charges cannot be a literal here";
 
     // The three numbers the product is built from, Engh & Huber (1991).
     EXPECT_NEAR(r->internals[0].value, 1.329f, 1e-4f) << "C-N in A";
@@ -322,7 +348,7 @@ TEST(ReactionRuleReader, ReadsTheShippedNucleotideHydrolysisTemplates)
 
     EXPECT_EQ(r->pairFirst, "PG") << "the gamma phosphorus is attacked";
     EXPECT_EQ(r->pairSecond, "W") << "by a water already in the network";
-    ASSERT_EQ(r->sites.size(), 2u);
+    ASSERT_EQ(r->sites.size(), 1u);
 
     // THE DIFFERENCE FROM A CARBONYL, pinned: no plane on the phosphorus. A
     // carbonyl carbon is attacked on a face, off the (C, O, CA) plane, because
@@ -337,9 +363,32 @@ TEST(ReactionRuleReader, ReadsTheShippedNucleotideHydrolysisTemplates)
     // oxygen, and only the PG-O3B bond is let go of. Declared as SLEEP on Ras
     // this released the oxygen from all EIGHT of its springs, PB included.
     EXPECT_TRUE(r->sleep.empty()) << "a bridging oxygen is not a leaving group";
-    ASSERT_EQ(r->breaks.size(), 1u);
+    ASSERT_EQ(r->breaks.size(), 2u);
     EXPECT_EQ(r->breaks[0].first, "PG");
-    EXPECT_EQ(r->breaks[0].second, "O3B");
+    EXPECT_EQ(r->breaks[0].second, "O3B") << "the scissile bond";
+    EXPECT_EQ(r->breaks[1].first, "W");
+    EXPECT_EQ(r->breaks[1].second, "WH2") << "and the proton that cannot stay on a phosphate oxygen";
+
+    // THE PROTON HAS TO LAND SOMEWHERE. Without this the product was an
+    // aqua-phosphate, +0.4170 e heavy, and the engine computed every Coulomb
+    // interaction it had from the wrong molecule.
+    ASSERT_EQ(r->bonds.size(), 1u);
+    EXPECT_EQ(r->bonds[0].first, "WH2");
+    EXPECT_EQ(r->bonds[0].second, "O3B") << "it becomes the diphosphate's terminal OH";
+    EXPECT_NEAR(r->bonds[0].length, 0.98f, 1e-4f);
+
+    // AND A REACTION CONSERVES CHARGE. Four substitutions read from the repo's
+    // own AMBER RNA table drift by +0.3249 e on their own; the residual is
+    // carried by the three non-bridging gamma oxygens so the total is exact.
+    ASSERT_EQ(r->charges.size(), 7u);
+    EXPECT_NEAR(r->charges[0].value, -0.5246f, 1e-4f) << "the attacking oxygen is now an ester oxygen";
+    EXPECT_NEAR(r->charges[4].value, -1.1817f, 1e-4f) << "and the gamma oxygens carry what is left over";
+
+    // ONE SITE: a phosphorus is attacked apically, and the water's orientation
+    // is a thermal variable measured sweeping 25 to 165 degrees in a few hundred
+    // steps once nothing holds it.
+    ASSERT_EQ(r->freeRotors.size(), 1u);
+    EXPECT_EQ(r->freeRotors[0], "W");
 
     EXPECT_NEAR(r->internals[0].value, 1.61f, 1e-4f) << "the new P-O in A";
     EXPECT_TRUE(r->stroke.empty());
@@ -416,4 +465,103 @@ TEST(ReactionRuleReader, RefusesABreakOnALabelNoAtomDeclares)
     ReactionFile file("REACTION r\nPRE\nATOM E C\nATOM N N\nPAIR E N\nPOST\nMESH E N\nBREAK E Z\n");
     io::ReactionRuleReader reader(file.path());
     EXPECT_DEATH(reader.read(), "which no ATOM declares");
+}
+
+// --- CHARGE: the product is a different species, and its charges say so.
+
+TEST(ReactionRuleReader, ReadsTheChargesTheProductCarries)
+{
+    ReactionFile file("REACTION r\nPRE\nATOM E C\nATOM N N\nPAIR E N\nPOST\nMESH E N\n"
+                      "CHARGE E -0.5894\nCHARGE N -0.4157\n");
+    io::ReactionRuleReader reader(file.path());
+    reader.read();
+    const io::ReactionRule * r = reader.rule("r");
+    ASSERT_NE(r, nullptr);
+    ASSERT_EQ(r->charges.size(), 2u);
+    EXPECT_EQ(r->charges[0].label, "E");
+    EXPECT_NEAR(r->charges[0].value, -0.5894f, 1e-6f);
+    EXPECT_EQ(r->charges[1].label, "N");
+    EXPECT_NEAR(r->charges[1].value, -0.4157f, 1e-6f);
+}
+
+TEST(ReactionRuleReader, RefusesAChargeOnALabelNoAtomDeclares)
+{
+    ReactionFile file("REACTION r\nPRE\nATOM E C\nATOM N N\nPAIR E N\nPOST\nMESH E N\nCHARGE Z -1.0\n");
+    io::ReactionRuleReader reader(file.path());
+    EXPECT_DEATH(reader.read(), "which no ATOM declares");
+}
+
+TEST(ReactionRuleReader, RefusesAChargeThatIsNotANumber)
+{
+    ReactionFile file("REACTION r\nPRE\nATOM E C\nATOM N N\nPAIR E N\nPOST\nMESH E N\nCHARGE E minus-one\n");
+    io::ReactionRuleReader reader(file.path());
+    EXPECT_DEATH(reader.read(), "CHARGE");
+}
+
+// --- FREEROTOR: an orientation deliberately left out of the criterion.
+
+TEST(ReactionRuleReader, ReadsAFreeRotorEnd)
+{
+    ReactionFile file("REACTION r\nPRE\nATOM E C\nATOM EO O E\nATOM N N\nSITE E EO\nFREEROTOR N\n"
+                      "PAIR E N\nWEIGHT 0.8\nPOST\nMESH E N\n");
+    io::ReactionRuleReader reader(file.path());
+    reader.read();
+    const io::ReactionRule * r = reader.rule("r");
+    ASSERT_NE(r, nullptr);
+    ASSERT_EQ(r->freeRotors.size(), 1u);
+    EXPECT_EQ(r->freeRotors[0], "N");
+}
+
+TEST(ReactionRuleReader, RefusesAFreeRotorOnALabelNoAtomDeclares)
+{
+    ReactionFile file("REACTION r\nPRE\nATOM E C\nATOM N N\nPAIR E N\nFREEROTOR Z\nPOST\nMESH E N\n");
+    io::ReactionRuleReader reader(file.path());
+    EXPECT_DEATH(reader.read(), "which no ATOM declares");
+}
+
+// Declaring an end free AND giving it a direction is a contradiction: the whole
+// point of the record is that an omission can be told from a decision.
+TEST(ReactionRuleReader, RefusesAnEndThatIsBothFreeAndAimed)
+{
+    ReactionFile file("REACTION r\nPRE\nATOM E C\nATOM EO O E\nATOM N N\nATOM NCA CA N\n"
+                      "SITE E EO\nSITE N NCA\nFREEROTOR N\nPAIR E N\nWEIGHT 0.8\nPOST\nMESH E N\n");
+    io::ReactionRuleReader reader(file.path());
+    EXPECT_DEATH(reader.read(), "also given a SITE");
+}
+
+// --- BOND: the one bond a MESH cannot express.
+
+TEST(ReactionRuleReader, ReadsASingleBondTheProductGains)
+{
+    ReactionFile file("REACTION r\nPRE\nATOM PG PG\nATOM O3B O3B\nATOM W O\nATOM WH2 H2 W\nPAIR PG W\n"
+                      "POST\nMESH PG W\nBREAK W WH2\nBOND WH2 O3B 0.98\n");
+    io::ReactionRuleReader reader(file.path());
+    reader.read();
+    const io::ReactionRule * r = reader.rule("r");
+    ASSERT_NE(r, nullptr);
+    ASSERT_EQ(r->bonds.size(), 1u);
+    EXPECT_EQ(r->bonds[0].first, "WH2");
+    EXPECT_EQ(r->bonds[0].second, "O3B");
+    EXPECT_NEAR(r->bonds[0].length, 0.98f, 1e-6f);
+}
+
+TEST(ReactionRuleReader, RefusesABondOnALabelNoAtomDeclares)
+{
+    ReactionFile file("REACTION r\nPRE\nATOM E C\nATOM N N\nPAIR E N\nPOST\nMESH E N\nBOND E Z 1.0\n");
+    io::ReactionRuleReader reader(file.path());
+    EXPECT_DEATH(reader.read(), "which no ATOM declares");
+}
+
+TEST(ReactionRuleReader, RefusesABondOfAnAtomToItself)
+{
+    ReactionFile file("REACTION r\nPRE\nATOM E C\nATOM N N\nPAIR E N\nPOST\nMESH E N\nBOND E E 1.0\n");
+    io::ReactionRuleReader reader(file.path());
+    EXPECT_DEATH(reader.read(), "bonds an atom to itself");
+}
+
+TEST(ReactionRuleReader, RefusesABondWithNoLength)
+{
+    ReactionFile file("REACTION r\nPRE\nATOM E C\nATOM N N\nPAIR E N\nPOST\nMESH E N\nBOND E N 0.0\n");
+    io::ReactionRuleReader reader(file.path());
+    EXPECT_DEATH(reader.read(), "which is not a length");
 }
