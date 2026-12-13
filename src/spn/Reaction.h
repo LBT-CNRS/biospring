@@ -149,6 +149,15 @@ class Reaction
     unsigned _markLeavingGroup(SpringNetwork & network, unsigned electrophile, Bond & bond);
 
     void _form(SpringNetwork & network, unsigned electrophile, unsigned nucleophile, unsigned iteration);
+    // Makes the single bonds the product has and the reactants did not: a
+    // proton that left one oxygen for another, and nothing a MESH could say.
+    void _makeBonds(SpringNetwork & network, Bond & bond, unsigned electrophile, unsigned nucleophile,
+                    const std::map<std::string, const io::ReactionAtom *> & atomof);
+    // Gives the PRODUCT the charges its own species carries. Without it a
+    // condensation or a hydrolysis keeps every reactant charge, so the thing
+    // left behind is not the molecule the chemistry makes.
+    void _applyCharges(SpringNetwork & network, unsigned electrophile, unsigned nucleophile,
+                       const std::map<std::string, const io::ReactionAtom *> & atomof);
     void _breakBonds(SpringNetwork & network, Bond & bond, unsigned electrophile, unsigned nucleophile,
                      const std::map<std::string, const io::ReactionAtom *> & atomof);
     void _armStroke(SpringNetwork & network, Bond & bond, unsigned electrophile, unsigned nucleophile,

@@ -83,6 +83,25 @@ struct ReactionBreak
     std::string second;
 };
 
+// ONE bond the product has that the reactants did not, by label. The MESH makes
+// every pair among its labels, because it IS a bond+angle mesh and a valence
+// angle needs its 1-3 pair; that is right for the group a reaction builds and
+// wrong for a single transfer. A proton leaving one oxygen for another is
+// BREAK plus one BOND, and nothing else.
+struct ReactionBond
+{
+    std::string first;
+    std::string second;
+    float length = 0.0f;
+};
+
+// A charge the product carries, by label.
+struct ReactionCharge
+{
+    std::string label;
+    float value = 0.0f;
+};
+
 struct ReactionRule
 {
     std::string name;
@@ -96,6 +115,14 @@ struct ReactionRule
     float weight = 0.0f;   // 0..1, required at BOTH ends
     unsigned dwell = 0;    // consecutive steps
     std::vector<std::string> freeLabels;
+    // Ends whose ORIENTATION is deliberately not a criterion. A water
+    // rotates on a picosecond timescale -- measured here, its lone-pair
+    // axis sweeping 25 to 165 degrees within a few hundred steps once
+    // nothing holds it -- so its instantaneous orientation is a thermal
+    // variable and not a property of the site. Conditioning a reaction on
+    // it makes the rate depend on where a hydrogen-placing tool happened
+    // to put two protons that no crystal structure resolves.
+    std::vector<std::string> freeRotors;
     // 0: a pair that has reacted is never considered again, which a bond
     // needs. >0: it may react again after that many steps, which is how a
     // motor cycles -- one chemical step per transition, where the retired
@@ -108,6 +135,17 @@ struct ReactionRule
     std::vector<ReactionStroke> stroke;
     double energy = 0.0; // kJ/mol the stroke must be worth; 0 takes it as written
     std::vector<ReactionBreak> breaks;
+    // Charges the PRODUCT carries, where they differ from the reactants'.
+    // Without this a condensation or a hydrolysis keeps every charge it
+    // started with, and the product is a different species from the one
+    // the chemistry makes: measured on the nucleotide template, the new
+    // phosphate came out +0.4170 e heavy -- the attacking water's second
+    // proton, which the reaction never removes. It is also the only
+    // channel this engine HAS for turning a reaction into motion, since
+    // mechanical energy here lives in the potential's own terms and
+    // nowhere else: change a charge and the Coulomb term does work.
+    std::vector<ReactionBond> bonds;
+    std::vector<ReactionCharge> charges;
     std::vector<std::string> sleep;
     unsigned ramp = 0; // steps the targets travel over
 

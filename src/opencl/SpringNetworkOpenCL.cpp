@@ -3063,6 +3063,22 @@ void SpringNetworkOpenCL::_computeEnergiesFromDeviceState()
 void SpringNetworkOpenCL::_reuploadTopology()
 	{
 	_reuploadSprings();
+
+	// AND THE CHARGES, which a reaction's CHARGE records have just changed on
+	// the Particle objects. The device holds its own float array, built once in
+	// the constructor over _particlecharges with CL_MEM_USE_HOST_PTR: leaving
+	// it alone would have the kernels compute Coulomb on the REACTANT charges
+	// for the rest of the run, while the CPU used the product's. That is the
+	// divergence this backend has produced before, every time one side learned
+	// something the other did not.
+	computeOpenCLCharges();
+	if (_nbparticlesocl > 0)
+		{
+		_inChargeBuffer = cl::Buffer(_context, CL_MEM_READ_ONLY | CL_MEM_USE_HOST_PTR,
+		                             sizeof(float) * _nbparticlesocl, _particlecharges, &_err);
+		checkErr("Buffer(charges, reuploaded)");
+		}
+
 	computeOpenCLTorsions();
 	if (_nbtorsionsocl > 0)
 		{

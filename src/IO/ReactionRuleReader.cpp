@@ -116,8 +116,9 @@ void ReactionRuleReader::_parse_line(const std::string & line, size_t line_id)
     // format exists to make impossible.
     const bool isPre = (keyword == "ATOM" || keyword == "SITE" || keyword == "PAIR" || keyword == "DISTANCE" ||
                         keyword == "WEIGHT" || keyword == "DWELL" || keyword == "FREE" ||
-                        keyword == "REPEAT" || keyword == "RESIDUE");
-    const bool isPost = (keyword == "LENGTH" || keyword == "ANGLE" || keyword == "TORSION" || keyword == "MESH" ||
+                        keyword == "REPEAT" || keyword == "RESIDUE" ||
+                        keyword == "FREEROTOR");
+    const bool isPost = (keyword == "LENGTH" || keyword == "ANGLE" || keyword == "TORSION" || keyword == "MESH" || keyword == "CHARGE" || keyword == "BOND" ||
                          keyword == "STROKE" || keyword == "ENERGY" || keyword == "SLEEP" ||
                          keyword == "BREAK" || keyword == "RAMP");
     if (!isPre && !isPost)
@@ -200,6 +201,32 @@ void ReactionRuleReader::_parse_line(const std::string & line, size_t line_id)
     {
         expect(tokens, 2, "FREE <label>", line_id);
         rule.freeLabels.push_back(tokens[1]);
+    }
+    else if (keyword == "BOND")
+    {
+        expect(tokens, 4, "BOND <label> <label> <length in A>", line_id);
+        ReactionBond bond;
+        bond.first = tokens[1];
+        bond.second = tokens[2];
+        bond.length = asFloat(tokens[3], "BOND", line_id);
+        if (bond.length <= 0.0f)
+            logging::die("ReactionRuleReader: reaction '%s': BOND %s %s has length %.3f A, which is not a length "
+                         "(before line %d)",
+                         rule.name.c_str(), bond.first.c_str(), bond.second.c_str(), bond.length, static_cast<int>(line_id));
+        rule.bonds.push_back(bond);
+    }
+    else if (keyword == "CHARGE")
+    {
+        expect(tokens, 3, "CHARGE <label> <charge in e>", line_id);
+        ReactionCharge charge;
+        charge.label = tokens[1];
+        charge.value = asFloat(tokens[2], "CHARGE", line_id);
+        rule.charges.push_back(charge);
+    }
+    else if (keyword == "FREEROTOR")
+    {
+        expect(tokens, 2, "FREEROTOR <label>", line_id);
+        rule.freeRotors.push_back(tokens[1]);
     }
     else if (keyword == "REPEAT")
     {
@@ -338,14 +365,41 @@ void ReactionRuleReader::_validate(const ReactionRule & rule, size_t line_id) co
     auto hasSite = [&](const std::string & label)
     { return std::any_of(rule.sites.begin(), rule.sites.end(),
                          [&](const ReactionSite & s) { return s.label == label; }); };
+    auto isFreeRotor = [&](const std::string & label)
+    { return std::find(rule.freeRotors.begin(), rule.freeRotors.end(), label) != rule.freeRotors.end(); };
+    for (const ReactionBond & bond : rule.bonds)
+    {
+        require(bond.first, "BOND");
+        require(bond.second, "BOND");
+        if (bond.first == bond.second)
+            logging::die("ReactionRuleReader: reaction '%s': BOND %s %s bonds an atom to itself (before line %d)",
+                         rule.name.c_str(), bond.first.c_str(), bond.second.c_str(), id);
+    }
+
+    for (const ReactionCharge & charge : rule.charges)
+        require(charge.label, "CHARGE");
+
+    for (const std::string & label : rule.freeRotors)
+    {
+        require(label, "FREEROTOR");
+        // Declaring it free AND giving it a direction is a contradiction, and
+        // the point of the record is that an omission can be told from a
+        // decision. Both at once is neither.
+        if (hasSite(label))
+            logging::die("ReactionRuleReader: reaction '%s': '%s' is declared a FREEROTOR and also given a SITE. "
+                         "A free rotor's orientation is deliberately not a criterion; a SITE makes it one (before "
+                         "line %d)",
+                         rule.name.c_str(), label.c_str(), id);
+    }
+
     if (rule.weight > 0.0f)
     {
-        if (!hasSite(rule.pairFirst))
+        if (!hasSite(rule.pairFirst) && !isFreeRotor(rule.pairFirst))
             logging::die("ReactionRuleReader: reaction '%s' asks for WEIGHT %.2f but gives '%s' no SITE, so that end "
                          "cannot be weighed. A skipped factor passes, which is how a half-filled table loosens the "
                          "criterion (before line %d)",
                          rule.name.c_str(), static_cast<double>(rule.weight), rule.pairFirst.c_str(), id);
-        if (!hasSite(rule.pairSecond))
+        if (!hasSite(rule.pairSecond) && !isFreeRotor(rule.pairSecond))
             logging::die("ReactionRuleReader: reaction '%s' asks for WEIGHT %.2f but gives '%s' no SITE, so that end "
                          "cannot be weighed (before line %d)",
                          rule.name.c_str(), static_cast<double>(rule.weight), rule.pairSecond.c_str(), id);

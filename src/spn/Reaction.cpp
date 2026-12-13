@@ -366,24 +366,45 @@ void Reaction::setup(SpringNetwork & network, const configuration::ReactionSetti
     // pi* at all -- so only that end is asked for lobes.
     if (_weight > 0.0f)
     {
-        unsigned sited = 0, pointed = 0;
+        // WHAT MAKES A FACTOR COUNT IS AN ANTECEDENT, NOT A LOBE. The weight
+        // below multiplies in each end whose site is VALID, and
+        // hydrogenBondSite returns a valid site from a single antecedent -- its
+        // direction is then the axis away from that antecedent, which is
+        // exactly right for an apical attack at a phosphorus. Counting lobes
+        // here instead told the nucleotide template that its WEIGHT was inert
+        // and the factor SKIPPED when neither was true, which is the worst kind
+        // of warning: it invites someone to distrust a correct result.
+        unsigned sited = 0, lobed = 0, pointed = 0;
         for (unsigned i : _electrophiles)
         {
             const Site s = _siteInputs(network, i);
-            if (s.antecedent >= 0 && s.mode != Particle::HBOND_LOBES_NONE)
-                ++sited;
+            if (s.antecedent < 0)
+                continue;
+            ++sited;
+            if (s.mode != Particle::HBOND_LOBES_NONE)
+                ++lobed;
         }
+        // An end declared FREEROTOR has no direction ON PURPOSE, so saying so
+        // is not news. The reader already refuses a label that is both free and
+        // given a SITE, which is what keeps this from hiding an omission.
+        const bool freenucleophile =
+            std::find(_rule.freeRotors.begin(), _rule.freeRotors.end(), _rule.pairSecond) != _rule.freeRotors.end();
         for (unsigned i : _nucleophiles)
             if (_siteInputs(network, i).antecedent >= 0)
                 ++pointed;
+        if (lobed < _electrophiles.size() && sited == _electrophiles.size())
+            logging::info("Reaction '%s': %s is aimed along its antecedent rather than out of a plane. That is the "
+                          "apical approach a phosphorus takes; a carbonyl carbon needs the '^' form, since a "
+                          "nucleophile arriving edge-on through an sp2 plane cannot reach the pi* at all.",
+                          _rule.name.c_str(), _electrophilename.c_str());
         if (sited < _electrophiles.size())
-            logging::warning("Reaction '%s': %zu of %zu %s atoms carry no out-of-plane lobe site, so for those the "
-                             "approach angle cannot be evaluated and WEIGHT %.2f is inert -- the factor is SKIPPED, "
-                             "which makes the reaction fire MORE readily, not less. Give that end a SITE with a "
-                             "plane, as 'SITE <label> <antecedent> ^<plane>:<angle>'.",
+            logging::warning("Reaction '%s': %zu of %zu %s atoms have no site at all, so for those the approach angle "
+                             "cannot be evaluated and WEIGHT %.2f is inert -- the factor is SKIPPED, which makes the "
+                             "reaction fire MORE readily, not less. Give that end a SITE, as "
+                             "'SITE <label> <antecedent> [^<plane>:<angle>]'.",
                              _rule.name.c_str(), _electrophiles.size() - sited, _electrophiles.size(),
                              _electrophilename.c_str(), static_cast<double>(_weight));
-        if (pointed < _nucleophiles.size())
+        if (pointed < _nucleophiles.size() && !freenucleophile)
             logging::warning("Reaction '%s': %zu of %zu %s atoms have no direction, so for those the approach angle "
                              "at that end is not judged either. Give it a SITE, as 'SITE <label> <antecedent>'.",
                              _rule.name.c_str(), _nucleophiles.size() - pointed, _nucleophiles.size(),
@@ -914,6 +935,8 @@ void Reaction::_form(SpringNetwork & network, unsigned electrophile, unsigned nu
                          _rule.name.c_str());
 
     _breakBonds(network, bond, electrophile, nucleophile, atomof);
+    _makeBonds(network, bond, electrophile, nucleophile, atomof);
+    _applyCharges(network, electrophile, nucleophile, atomof);
     _armStroke(network, bond, electrophile, nucleophile, atomof);
 
     _addTorsions(network, electrophile, nucleophile);
@@ -1039,6 +1062,135 @@ unsigned Reaction::_markLeavingGroup(SpringNetwork & network, unsigned electroph
 // The springs go on the SAME ramp the leaving group's use -- drawn out to the
 // steric contact distance first, so breaking one costs nothing -- because that
 // is what they are: a bond let go of, just not a whole group.
+// ONE BOND, NAMED. The MESH builds every pair among its labels because it is a
+// bond+angle mesh and a valence angle needs its 1-3 pair -- right for the group
+// a reaction assembles, wrong for a transfer. Hydrolysis moves one proton from
+// the attacking water to the leaving group: that is BREAK W WH2 and BOND WH2
+// O3B, and putting either atom in the MESH instead would spring it to the whole
+// phosphate.
+void Reaction::_makeBonds(SpringNetwork & network, Bond & bond, unsigned electrophile, unsigned nucleophile,
+                          const std::map<std::string, const io::ReactionAtom *> & atomof)
+{
+    if (_rule.bonds.empty())
+        return;
+
+    const unsigned own = _residueof[electrophile];
+    const unsigned next = _residueof[nucleophile];
+    const auto resolve = [&](const std::string & label) -> int
+    {
+        const auto entry = atomof.find(label);
+        if (entry == atomof.end())
+            return -1;
+        const io::ReactionAtom & atom = *entry->second;
+        const bool plus = (label == _rule.pairSecond) || (atom.pivot == _rule.pairSecond);
+        return _atomInResidue(network, plus ? next : own, atom.name);
+    };
+
+    for (const io::ReactionBond & declared : _rule.bonds)
+    {
+        const int a = resolve(declared.first);
+        const int b = resolve(declared.second);
+        if (a < 0 || b < 0)
+        {
+            logging::warning("Reaction '%s': BOND %s %s -- one of the two is absent from this pair's residues, so "
+                             "that bond is not made.",
+                             _rule.name.c_str(), declared.first.c_str(), declared.second.c_str());
+            continue;
+        }
+        // Born where the two atoms actually are and ramped to the declared
+        // length, exactly as the MESH's own springs are: a proton dropped
+        // straight onto its target length would put the stiffness times that
+        // whole gap into one timestep. addSpring returns nothing, so the count
+        // is how the rest of this file tells a declined spring -- and
+        // bond.springs/born/target are parallel, so all three get a push or
+        // the ramp walks off the end.
+        const float now = (network.getParticle(static_cast<unsigned>(a)).getPosition()
+                           - network.getParticle(static_cast<unsigned>(b)).getPosition())
+                              .norm();
+        const unsigned before = network.getNumberOfSprings();
+        network.addSpring(static_cast<unsigned>(a), static_cast<unsigned>(b), now,
+                          static_cast<float>(_settings.stiffness));
+        if (network.getNumberOfSprings() == before)
+        {
+            logging::warning("Reaction '%s': BOND %s %s was declined -- those two are already sprung together.",
+                             _rule.name.c_str(), declared.first.c_str(), declared.second.c_str());
+            continue;
+        }
+        bond.springs.push_back(network.getNumberOfSprings() - 1);
+        bond.born.push_back(now);
+        bond.target.push_back(declared.length);
+        logging::info("Reaction '%s': BOND %s %s made at %.3f A, drawn to %.3f A", _rule.name.c_str(),
+                      declared.first.c_str(), declared.second.c_str(), now, declared.length);
+    }
+}
+
+// THE PRODUCT IS A DIFFERENT SPECIES, AND ITS CHARGES SAY SO. Measured on the
+// nucleotide template before this existed: the new phosphate came out +0.4170 e
+// heavy, carrying the attacking water's second proton, so the product was an
+// aqua-phosphate and not the phosphate the hydrolysis makes. The peptide
+// template had the matching defect on the other side, an amide nitrogen that
+// never lost its extra proton.
+//
+// It is also the only channel this engine HAS for turning a reaction into
+// motion. Mechanical energy here lives in the potential's own terms and nowhere
+// else, so a reaction converts energy only by CHANGING that potential; the work
+// then comes from the gap between the old equilibrium and the new one, which is
+// strain the structure already held. An injected number of kJ/mol is not that.
+void Reaction::_applyCharges(SpringNetwork & network, unsigned electrophile, unsigned nucleophile,
+                             const std::map<std::string, const io::ReactionAtom *> & atomof)
+{
+    if (_rule.charges.empty())
+        return;
+
+    const unsigned own = _residueof[electrophile];
+    const unsigned next = _residueof[nucleophile];
+    unsigned applied = 0;
+    float before = 0.0f;
+    float after = 0.0f;
+    for (const io::ReactionCharge & declared : _rule.charges)
+    {
+        const auto entry = atomof.find(declared.label);
+        if (entry == atomof.end())
+            continue;
+        const io::ReactionAtom & atom = *entry->second;
+        const bool plus = (declared.label == _rule.pairSecond) || (atom.pivot == _rule.pairSecond);
+        const int index = _atomInResidue(network, plus ? next : own, atom.name);
+        if (index < 0)
+        {
+            logging::warning("Reaction '%s': CHARGE %s -- absent from this pair's residues, so its charge is left "
+                             "as the reactant's.",
+                             _rule.name.c_str(), declared.label.c_str());
+            continue;
+        }
+        const float was = network.getParticle(static_cast<unsigned>(index)).getCharge();
+        network.getParticle(static_cast<unsigned>(index)).setCharge(declared.value);
+        before += was;
+        after += declared.value;
+        logging::info("Reaction '%s': %s charge %+.4f -> %+.4f e", _rule.name.c_str(), atom.name.c_str(), was,
+                      declared.value);
+        applied++;
+    }
+    // A REACTION CONSERVES CHARGE. It rearranges atoms; it does not create or
+    // destroy electrons. GTP(4-) + H2O -> GDP(3-) + H2PO4(-) is -4 on both
+    // sides, and a template whose CHARGE records do not add up has changed the
+    // species into something that is not the product. The engine cannot pick
+    // the right per-atom values -- only a parameterisation can -- but it CAN
+    // check the one thing that must hold, and say so with a number instead of
+    // letting the error sit in the electrostatics for the rest of the run.
+    if (applied > 0)
+    {
+        const float drift = after - before;
+        if (std::fabs(drift) > 1e-3f)
+            logging::warning("Reaction '%s': its CHARGE records move the total by %+.4f e (%+.4f -> %+.4f over %u "
+                             "atoms). A reaction conserves charge, so the declared product is not the species the "
+                             "chemistry makes.",
+                             _rule.name.c_str(), drift, before, after, applied);
+        else
+            logging::info("Reaction '%s': %u charge(s) applied, total conserved to %+.1e e", _rule.name.c_str(),
+                          applied, drift);
+    }
+}
+
 void Reaction::_breakBonds(SpringNetwork & network, Bond & bond, unsigned electrophile, unsigned nucleophile,
                            const std::map<std::string, const io::ReactionAtom *> & atomof)
 {
