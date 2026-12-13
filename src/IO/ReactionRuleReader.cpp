@@ -115,7 +115,8 @@ void ReactionRuleReader::_parse_line(const std::string & line, size_t line_id)
     // as a condition would loosen the criterion, which is the failure this
     // format exists to make impossible.
     const bool isPre = (keyword == "ATOM" || keyword == "SITE" || keyword == "PAIR" || keyword == "DISTANCE" ||
-                        keyword == "WEIGHT" || keyword == "DWELL" || keyword == "FREE");
+                        keyword == "WEIGHT" || keyword == "DWELL" || keyword == "FREE" ||
+                        keyword == "REPEAT");
     const bool isPost = (keyword == "LENGTH" || keyword == "ANGLE" || keyword == "TORSION" || keyword == "MESH" ||
                          keyword == "STROKE" || keyword == "ENERGY" || keyword == "SLEEP" || keyword == "RAMP");
     if (!isPre && !isPost)
@@ -198,6 +199,11 @@ void ReactionRuleReader::_parse_line(const std::string & line, size_t line_id)
     {
         expect(tokens, 2, "FREE <label>", line_id);
         rule.freeLabels.push_back(tokens[1]);
+    }
+    else if (keyword == "REPEAT")
+    {
+        expect(tokens, 2, "REPEAT <steps>", line_id);
+        rule.repeat = asUnsigned(tokens[1], "REPEAT", line_id);
     }
     else if (keyword == "LENGTH" || keyword == "ANGLE" || keyword == "TORSION")
     {

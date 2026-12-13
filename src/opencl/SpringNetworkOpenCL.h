@@ -757,7 +757,7 @@ class SpringNetworkOpenCL : public SpringNetwork
 		void computeOpenCLTorsions();
 
 		// Sends the springs and the torsions down again, after something on the
-		// host has changed them mid-run. Only PeptideBondFormation does, and
+		// host has changed them mid-run. Only Reaction does, and
 		// only on the step a bond forms, so this is not per-step work.
 		//
 		// The buffers are RECREATED rather than written into: they alias the

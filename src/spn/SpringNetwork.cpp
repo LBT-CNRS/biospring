@@ -1062,8 +1062,7 @@ void SpringNetwork::computeStepBAOAB()
     // added only there never runs under a thermostat. Which is the one case
     // that matters -- a bond forms because something is warm enough to bring
     // its two ends together, and a thermostat is how that is asked for.
-    _peptidebond.update(*this, static_cast<unsigned>(_nbiter));
-    _powerstroke.update(*this, static_cast<unsigned>(_nbiter));
+    _reaction.update(*this, static_cast<unsigned>(_nbiter));
 
     if (isInsertionVectorEnabled())
         _updateInsertionVector();
@@ -1140,8 +1139,7 @@ void SpringNetwork::computeStep()
     // On the MOVED positions, and after the forces: a spring created here is
     // born at the length it already has, so it applies no force until the next
     // step evaluates it.
-    _peptidebond.update(*this, static_cast<unsigned>(_nbiter));
-    _powerstroke.update(*this, static_cast<unsigned>(_nbiter));
+    _reaction.update(*this, static_cast<unsigned>(_nbiter));
 
     if (isInsertionVectorEnabled())
         _updateInsertionVector();
@@ -1300,15 +1298,15 @@ void SpringNetwork::_displayFrameData()
         if (!_config.hbond.log.empty())
             dumpHydrogenBonds(_config.hbond.log, _nbiter);
     }
-    if (isPeptideBondEnabled())
+    if (isReactionEnabled())
     {
         // The two thresholds, beside what the structure is actually offering:
         // a run that forms nothing has to be able to say WHICH of the two it is
         // failing, and a bond count of zero says neither.
         logging::info("Peptide bonds formed: %u; closest candidate %5.2f A (forms below %5.2f), best angular "
                       "weight %5.3f (needs %5.3f)",
-                      _peptidebond.getNumberOfBonds(), _peptidebond.getClosestApproach(), _config.peptidebond.distance,
-                      _peptidebond.getBestWeight(), _config.peptidebond.weight);
+                      _reaction.getNumberOfBonds(), _reaction.getClosestApproach(), _reaction.getDistanceCriterion(),
+                      _reaction.getBestWeight(), _reaction.getWeightCriterion());
     }
     if (isInsertionVectorEnabled())
     {
@@ -1736,8 +1734,7 @@ void SpringNetwork::setup(const configuration::Configuration & conf)
     _setupHydrogenBond();
     // After the hydrogen bond term, whose out-of-plane lobe sites are what
     // brings a nucleophile into the attack conformation this then acts on.
-    _peptidebond.setup(*this, conf.peptidebond);
-    _powerstroke.setup(*this, conf.powerstroke);
+    _reaction.setup(*this, conf.reaction);
     _setupMembranes();
     _setupDensityGrid();
     _setupInsertionVector();
@@ -2186,7 +2183,7 @@ void SpringNetwork::_assignHydrogenBondPairs()
     // The sprung test is not symmetry with the proposal step for its own sake.
     // Nothing used to change the springs during a run, so a pair could only be
     // sprung before it was ever proposed, and refusing it there was enough.
-    // PeptideBondFormation does change them, and a bond held from before the
+    // Reaction does change them, and a bond held from before the
     // change stays held: at the peptide C-N length of 1.33 A the Morse well is
     // deep into its repulsive wall, so the hydrogen bond term ends up pushing
     // apart exactly the pair the new springs are holding together -- measured
@@ -2534,7 +2531,7 @@ void SpringNetwork::rebuildOneFourPairs()
             continue; // two hydrogens: a 1-3 pair of a methyl or an amine
         // The REST length, not the current distance: the perception must not
         // depend on where the structure happens to be in a trajectory. A bond
-        // still being drawn in by PeptideBond is therefore not yet perceived,
+        // still being drawn in by Reaction is therefore not yet perceived,
         // which leaves its 1-4 pairs unscaled -- the behaviour without this
         // setting at all, so nothing regresses.
         // A spring may carry the -1 sentinel for "whatever length it was born

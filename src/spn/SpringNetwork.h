@@ -3,8 +3,7 @@
 
 #include <array>
 #include "configuration/Configuration.hpp"
-#include "spn/PeptideBond.h"
-#include "spn/PowerStroke.h"
+#include "spn/Reaction.h"
 
 #include "forcefield/ForceField.h"
 #include "forcefield/membrane/MembraneSet.h"
@@ -313,7 +312,7 @@ class SpringNetwork
     /// The spring keeps its slot in _springs. Erasing it would renumber every
     /// later one, and spring indices are held in _dynamicsprings, in the
     /// per-particle neighbour pointers, in the device buffers and in
-    /// PeptideBondFormation's own record; a zero-stiffness entry that nothing
+    /// Reaction's own record; a zero-stiffness entry that nothing
     /// looks up costs one multiply-by-zero per step and no bookkeeping at all.
     void releaseSpring(unsigned id);
     bool isSpringReleased(unsigned id) const { return _releasedsprings.count(id) != 0; }
@@ -527,7 +526,7 @@ class SpringNetwork
     /// Derives the pairs three covalent bonds apart from the spring mesh and
     /// records them on their two particles. Idempotent, and a no-op when
     /// scale14.enable is unset. Called from setup(), and again whenever the
-    /// bonded topology is rewritten (PeptideBond).
+    /// bonded topology is rewritten (Reaction).
     void rebuildOneFourPairs();
     /// How many of the perceived 1-4 pairs carry a spring, as of the last
     /// rebuildOneFourPairs(). Zero is what a bond-and-angle mesh gives; any
@@ -726,11 +725,9 @@ class SpringNetwork
     bool _isBaseAtom(const Particle & p) const;
 
     // The run-time bond formation, for a caller that wants to know what it did.
-    // Empty and disabled unless peptidebond.enable is on.
-    const PeptideBondFormation & getPeptideBonds() const { return _peptidebond; }
-    bool isPeptideBondEnabled() const { return _peptidebond.isEnabled(); }
-    const PowerStroke & getPowerStroke() const { return _powerstroke; }
-    bool isPowerStrokeEnabled() const { return _powerstroke.isEnabled(); }
+    // Empty and disabled unless reaction.enable is on.
+    const Reaction & getReaction() const { return _reaction; }
+    bool isReactionEnabled() const { return _reaction.isEnabled(); }
 
     // Where a donor's hydrogen or an acceptor's lone pair points, as a unit
     // vector, or zero when it names no antecedent. `towards` selects the lobe.
@@ -936,12 +933,11 @@ class SpringNetwork
 
     std::vector<HydrogenBondParameters> _hbgroups;
     std::vector<Spring> _springs;
-    // Stage two of making a covalent bond: see spn/PeptideBond.h.
-    PeptideBondFormation _peptidebond;
+    // A chemical step and the mechanical work it delivers, one declaration:
+    // see spn/Reaction.h.
+    Reaction _reaction;
 
     // The motor's stroke: the equilibrium conformation moves and the
-    // network falls into it. See spn/PowerStroke.h.
-    PowerStroke _powerstroke;
     std::vector<unsigned> _staticsprings;
     std::vector<unsigned> _dynamicsprings;
 

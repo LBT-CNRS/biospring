@@ -15,6 +15,7 @@
 #    WEIGHT   <0..1>
 #    DWELL    <steps>
 #    FREE     <label>
+#    REPEAT   <steps>                       0 = once per pair; >0 = a motor
 #  POST
 #    LENGTH   <label> <label> <A>             the bond's own internal coordinates
 #    ANGLE    <label> <label> <label> <deg>
@@ -64,6 +65,13 @@ DISTANCE 3.0
 WEIGHT   0.80
 DWELL    800
 FREE     N
+
+#0: a pair that has reacted is never considered again. A peptide bond is made
+#once and does not come undone. A MOTOR sets this: an ATPase hydrolyses one ATP
+#per cycle, so its reaction recurring IS its cycle, and each firing re-arms on
+#the geometry it actually finds -- which is what the retired powerstroke.period
+#expressed with a step counter instead of a chemical step.
+REPEAT   0
 
 POST
 

@@ -860,139 +860,52 @@ class HydrogenBondSetting : public EnergySetting
     }
 };
 
-// The SECOND stage of making a covalent bond at run time: once two residues
-// have been held in the attack conformation long enough, the spring topology is
-// REWRITTEN so the new bond exists and cannot come undone.
+// A REACTION: what must be true for a chemical step to happen, and what
+// becomes true when it does. One declaration, in a .react file.
 //
-// The first stage -- bringing the nucleophile onto the electrophile at the
-// Burgi-Dunitz angle -- is the hydrogen bond term with an out-of-plane lobe
-// site (see spn/ParticleProperty.h), and nothing here duplicates it. What this
-// adds is the irreversible part, which no potential well can express: a bond
-// that has formed is a different molecule, not a deeper minimum of the same one.
-// A motor's power stroke: the equilibrium CONFORMATION moves and the network
-// falls into it. See spn/PowerStroke.h for why this cannot be a bond that
-// breaks -- every spring is built at its rest length, so breaking one releases
-// exactly nothing.
-class PowerStrokeSetting : public SettingBase
+// IT REPLACES peptidebond AND powerstroke, which were two halves of one thing
+// that could not speak to each other. The reaction fired on geometry -- a
+// distance, an angular weight at both ends, a dwell -- while the stroke that
+// would have converted its energy fired on a STEP NUMBER; and
+// PeptideBondFormation::update returned how many bonds it had just made on the
+// line immediately above PowerStroke::update, which took only the iteration.
+// That return value was discarded.
+//
+// AND IT TAKES THE .rbody OUT OF THE PATH. peptidebond.group borrowed a
+// coarse-grain REDUCTION rule as a product template, so the product's springs
+// were whatever a reduction happened to group, while the reaction's conditions
+// lived in a .psite with a third naming convention. A .react carries both
+// templates, and refuses a half-filled one: the .psite skipped its angular
+// factor when a site was absent, and a factor that can only reduce a score,
+// skipped, passes -- so a table missing one line made that residue's bonds form
+// MORE readily than a declared one.
+//
+// WHAT IS IN THE FILE AND WHAT IS HERE. Everything that describes the chemistry
+// is in the .react: the atoms, their sites, the approach measured, the
+// criteria, the product's internal coordinates, what leaves, and the work the
+// reaction delivers. What stays here is numerics -- the stiffness the new
+// springs get, which pairs with the global spring stiffness and the timestep,
+// and where to log.
+class ReactionSetting : public SettingBase
 {
   public:
     bool enable;
-    // The file, one line per spring: "<i> <j> <rest length in A>". Particle
-    // indices, so it is written against ONE network, and the reader refuses it
-    // against any other rather than moving the wrong spring.
+    // The .react file. Both templates of every reaction it declares.
     std::string path;
-    // The iteration the first transition fires on.
-    unsigned step;
-    // How many steps between transitions, 0 for a single stroke. A motor
-    // alternates between its two conformations, and each transition re-arms on
-    // the geometry it finds.
-    unsigned period;
-    // Over how many steps the rest lengths travel. 0 moves them at once, which
-    // is a step function on the force and shakes the network.
-    unsigned ramp;
-    // kJ.mol-1 the arming must put into the network. Every target is scaled
-    // toward the current length until the sum of 1/2 k (r - r0)^2 equals it, so
-    // "one ATP" is arithmetic and not an assertion. 0 takes the file as it is.
-    double energy;
-
-    PowerStrokeSetting(const std::string & name)
-        : SettingBase(name), enable(false), path(), step(0), period(0), ramp(2000), energy(0.0)
-    {
-        _parameterNames = {"enable", "path", "step", "period", "ramp", "energy"};
-    }
-
-    void setFromString(const std::string & param, const std::string & s) override
-    {
-        if (param == "enable")
-            _parse_bool(enable, s, param);
-        else if (param == "path")
-            path = s;
-        else if (param == "step")
-            utils::string::from_string<decltype(step)>(step, s);
-        else if (param == "period")
-            utils::string::from_string<decltype(period)>(period, s);
-        else if (param == "ramp")
-            utils::string::from_string<decltype(ramp)>(ramp, s);
-        else if (param == "energy")
-            utils::string::from_string<decltype(energy)>(energy, s);
-        else
-            logging::die("%s: unknown parameter '%s'", name.c_str(), param.c_str());
-    }
-
-    void print(std::ostream & os = std::cout) const override
-    {
-        _mspFormatter.print("enable", enable, os);
-        _mspFormatter.print("path", path, os);
-        _mspFormatter.print("step", step, os);
-        _mspFormatter.print("period", period, os);
-        _mspFormatter.print("ramp", ramp, os);
-        _mspFormatter.print("energy", energy, os);
-    }
-};
-
-class PeptideBondSetting : public SettingBase
-{
-  public:
-    bool enable;
-    // The .rbody the network was built from. The new springs are created by the
-    // SAME rule that would have created them had the bond been there from the
-    // start, so the product is the model's own peptide and not a special case.
-    std::string path;
-    // Which rule describes the new bond: the suffix after the residue code, so
-    // "PSI" picks up A_PSI, R_PSI, ... -- {CA, C, O, +N, +H, +CA}, the peptide
-    // plane ahead of a residue.
+    // Which reaction in that file, by the name its REACTION record gives. A
+    // file may carry several; a run fires one.
     std::string group;
-    // Which PAIR inside that group is the bond being made, as
-    // "<electrophile>:<nucleophile>". The rule itself cannot say: it is six
-    // atoms sprung pairwise, with no distinguished pair among the fifteen.
-    std::string bond;
     double stiffness; // kJ.mol-1.A-2, what the new springs get
-    double distance;  // A, below which the nucleophile counts as attacking
-    double weight;    // 0..1, the angular factor both ends must reach together
-    unsigned dwell;   // consecutive steps the two conditions must hold
-    // Over how many steps the new springs are drawn from the length they were
-    // BORN at -- the attack distance, so no energy appears out of nothing -- to
-    // the length an ideal trans peptide plane gives them. 0 leaves them where
-    // they were born, which is a 2.9 A "peptide bond".
-    unsigned ramp;
-    // The names an atom may have to be the LEAVING GROUP, space-separated (e.g.
-    // "OXT O3'"), and empty by default. It is looked for among the atoms BONDED
-    // to the electrophile, wherever they live, and what breaks is every spring
-    // between it and the electrophile's residue.
-    //
-    // That one rule covers both chemistries. A free acid's OXT is inside that
-    // residue, so all its springs go and it departs whole -- the water that
-    // leaves. An aminoacyl-tRNA's O3' belongs to the tRNA, so only the ester
-    // C-O goes and the oxygen stays on its ribose: the peptide transfers to the
-    // other tRNA and this one is left deacylated, which is peptidyl transfer.
-    //
-    // Breaking is both ways: a spring is also what keeps a pair out of the
-    // steric and Coulomb terms, so what pushes the group away afterwards is
-    // ordinary sterics.
-    std::string leaving;
-    // The .psite file that says WHERE a carbonyl carbon may be attacked from:
-    // its antecedent and the plane that splits its two faces. Its own file and
-    // its own reader on purpose -- a reactive site is not a hydrogen bond, and
-    // filing it in the .hbond table meant either file could silently overwrite
-    // the other's direction on an atom both named. Empty falls back to whatever
-    // the .hbond table tagged, which is what every configuration written before
-    // this setting existed relies on.
-    std::string sites;
-    // The .grp the network was REDUCED with, when it was. amber.grp renames
-    // every atom per residue -- C becomes AC for alanine, RC for arginine --
-    // so on a reduced network the names in `bond` and in the .rbody rules find
-    // nothing without it. Same table, same purpose, as pdb2spn --rigidbody's
-    // own naming translation.
+    // For a topology built before the reduction recorded what it renamed. A
+    // current one needs nothing: the name before the renaming is in the .nc,
+    // put there by the only code that had the .grp.
     std::string naming;
     std::string log;
 
-    PeptideBondSetting(const std::string & name)
-        : SettingBase(name), enable(false), path(), group("PSI"), bond("C:N"), stiffness(650.0), distance(3.2),
-          weight(0.5), dwell(200), ramp(2000), leaving(), sites(), naming(), log()
+    ReactionSetting(const std::string & name)
+        : SettingBase(name), enable(false), path(), group(), stiffness(650.0), naming(), log()
     {
-        _parameterNames = {"enable",  "path",  "group",   "bond",   "stiffness", "distance",
-                           "weight",  "dwell", "ramp",    "leaving", "sites",    "naming",
-                           "log"};
+        _parameterNames = {"enable", "path", "group", "stiffness", "naming", "log"};
     }
 
     void setFromString(const std::string & param, const std::string & s) override
@@ -1003,22 +916,8 @@ class PeptideBondSetting : public SettingBase
             path = s;
         else if (param == "group")
             group = s;
-        else if (param == "bond")
-            bond = s;
         else if (param == "stiffness")
             _parse_number(stiffness, s, param);
-        else if (param == "distance")
-            _parse_number(distance, s, param);
-        else if (param == "weight")
-            _parse_number(weight, s, param);
-        else if (param == "dwell")
-            _parse_number(dwell, s, param);
-        else if (param == "ramp")
-            _parse_number(ramp, s, param);
-        else if (param == "leaving")
-            leaving = s;
-        else if (param == "sites")
-            sites = s;
         else if (param == "naming")
             naming = s;
         else if (param == "log")
@@ -1032,14 +931,7 @@ class PeptideBondSetting : public SettingBase
         _mspFormatter.print("enable", enable, os);
         _mspFormatter.print("path", path, os);
         _mspFormatter.print("group", group, os);
-        _mspFormatter.print("bond", bond, os);
         _mspFormatter.print("stiffness", stiffness, os);
-        _mspFormatter.print("distance", distance, os);
-        _mspFormatter.print("weight", weight, os);
-        _mspFormatter.print("dwell", dwell, os);
-        _mspFormatter.print("ramp", ramp, os);
-        _mspFormatter.print("leaving", leaving, os);
-        _mspFormatter.print("sites", sites, os);
         _mspFormatter.print("naming", naming, os);
         _mspFormatter.print("log", log, os);
     }

@@ -1514,10 +1514,9 @@ void SpringNetworkOpenCL::idleRun()
 	// backend already reads them back every step, so the detection costs
 	// nothing extra -- what it can cost is the re-upload below, on the one step
 	// a bond actually forms.
-	if (_peptidebond.update(*this, static_cast<unsigned>(_nbiter)) > 0)
+	if (_reaction.update(*this, static_cast<unsigned>(_nbiter)) > 0)
 		_reuploadTopology();
-	else if (_peptidebond.isRamping(static_cast<unsigned>(_nbiter)) ||
-	         _powerstroke.isRamping(static_cast<unsigned>(_nbiter)))
+	else if (_reaction.isRamping(static_cast<unsigned>(_nbiter)))
 		_reuploadSprings(); // the rest lengths moved; the device holds a copy
 
 	// The insertion vector is a MEASUREMENT, not a force: it reads two

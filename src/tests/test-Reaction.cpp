@@ -6,7 +6,7 @@
 #include <string>
 
 #include "configuration/Configuration.hpp"
-#include "spn/PeptideBond.h"
+#include "spn/Reaction.h"
 #include "spn/SpringNetwork.h"
 // For the one test below that checks the device survives a bond forming with
 // the 1-4 factor on. test-SpringNetworkOpenCL.cpp's hasOpenCLDevice() sits in
@@ -28,24 +28,61 @@ using namespace biospring;
 namespace
 {
 
-// A .rbody holding only what this is about: the peptide plane ahead of an
+// A .react holding only what this is about: the peptide plane ahead of an
 // alanine. Written to a temporary file rather than pointing at the shipped
-// data/reducerules/ProteinAtomRigidGroups.rbody, so the test says in one place
-// what it expects the rule to be and does not fail the day that file gains an
-// unrelated group.
-class RulesFile
+// data/reducerules/ProteinPeptideBond.react, so the test says in one place what
+// it expects the templates to be and does not fail the day that file gains an
+// unrelated reaction.
+//
+// WRITTEN PER TEST, and rewritable. The criteria a test varies -- the dwell, the
+// ramp, what leaves -- used to be .msp fields a case could override between
+// build() and a second setup(). They are records of this file now, so a case
+// that needs different ones rewrites the file and calls setup() again, which
+// re-reads it.
+class ReactionFile
 {
   public:
-    RulesFile()
+    ReactionFile() : _path(biospring::tests::temp_path(".react")) { write(); }
+    ~ReactionFile() { std::remove(_path.c_str()); }
+
+    // `site` replaces the electrophile's SITE record wholesale, which is how the
+    // one case that cares proves the FILE decides the attack geometry and not
+    // whatever the particles were tagged with.
+    void write(unsigned dwell = 1, unsigned ramp = 0, const std::string & sleep = "", float distance = 3.2f,
+               float weight = 0.5f, const std::string & site = "SITE     E    EO    ^ECA:75")
     {
-        _path = biospring::tests::temp_path(".rbody");
         std::ofstream out(_path);
-        out << "# name resname atoms...\n";
-        out << "A_CA ALA N CA C CB\n";
-        out << "A_PSI ALA CA C O +N +H +CA\n";
+        out << "REACTION peptide_bond\n"
+            << "PRE\n"
+            // The same six atoms the retired 'A_PSI ALA CA C O +N +H +CA' named,
+            // by their plain names: a label resolves against the name carried and
+            // then the name carried before a .grp renamed it.
+            << "ATOM     E    C\n"
+            << "ATOM     EO   O     E\n"
+            << "ATOM     ECA  CA    E\n"
+            << "ATOM     N    N\n"
+            << "ATOM     NH   H     N\n"
+            << "ATOM     NCA  CA    N\n"
+            << site << "\n"
+            << "SITE     N    NCA\n"
+            << "PAIR     E    N\n"
+            << "DISTANCE " << distance << "\n"
+            << "WEIGHT   " << weight << "\n"
+            << "DWELL    " << dwell << "\n"
+            << "FREE     N\n"
+            << "REPEAT   0\n"
+            << "POST\n"
+            << "LENGTH   E    N     1.329\n"
+            << "ANGLE    ECA  E     N     116.2\n"
+            << "ANGLE    E    N     NCA   121.7\n"
+            << "TORSION  ECA  E     N     NCA   180.0\n"
+            << "MESH     E    EO    ECA   N     NH    NCA\n";
+        if (!sleep.empty())
+            out << "SLEEP    " << sleep << "\n";
+        out << "RAMP     " << ramp << "\n";
         out.close();
     }
-    ~RulesFile() { std::remove(_path.c_str()); }
+
     const std::string & path() const { return _path; }
 
   private:
@@ -84,9 +121,9 @@ struct Pair
     unsigned o3 = 0, c3 = 0;
 };
 
-Pair build(spn::SpringNetwork & network, configuration::Configuration & config, const std::string & rules,
+Pair build(spn::SpringNetwork & network, configuration::Configuration & config, ReactionFile & rules,
            float attack, bool inPlane, unsigned dwell, unsigned ramp, unsigned steps, bool ester = false,
-           const std::string & sites = "", bool scale14 = false)
+           const std::string & site = "SITE     E    EO    ^ECA:75", bool scale14 = false)
 {
     Pair idx;
     // Residue 1: the carbonyl, in the xy plane. C at the origin, O along -x-ish
@@ -171,16 +208,14 @@ Pair build(spn::SpringNetwork & network, configuration::Configuration & config, 
     config.spring.enable = true;
     config.viscosity.enable = true;
     config.viscosity.value = 0.5;
-    config.peptidebond.enable = true;
-    config.peptidebond.path = rules;
-    config.peptidebond.group = "PSI";
-    config.peptidebond.bond = "C:N";
-    config.peptidebond.stiffness = 650.0;
-    config.peptidebond.distance = 3.2;
-    config.peptidebond.weight = 0.5;
-    config.peptidebond.dwell = dwell;
-    config.peptidebond.ramp = ramp;
-    config.peptidebond.sites = sites;
+    // The criteria are records of the .react now, so they are written into it
+    // rather than set here: a .msp that carried them could disagree with the
+    // templates they belong to.
+    rules.write(dwell, ramp, "", 3.2f, 0.5f, site);
+    config.reaction.enable = true;
+    config.reaction.path = rules.path();
+    config.reaction.group = "peptide_bond";
+    config.reaction.stiffness = 650.0;
     network.setup(config);
     return idx;
 }
@@ -223,18 +258,18 @@ bool hasDevice()
 // springs the model would have had all along.
 TEST(PeptideBond, FormsTheFifteenSpringsOfItsOwnPsiRule)
 {
-    RulesFile rules;
+    ReactionFile rules;
     spn::SpringNetwork network;
     configuration::Configuration config;
-    const Pair idx = build(network, config, rules.path(), 2.9f, false, 1, 0, 2);
+    const Pair idx = build(network, config, rules, 2.9f, false, 1, 0, 2);
 
     const unsigned before = network.getNumberOfSprings();
     network.run();
 
-    ASSERT_EQ(network.getPeptideBonds().getNumberOfBonds(), 1u)
+    ASSERT_EQ(network.getReaction().getNumberOfBonds(), 1u)
         << "no bond formed at 2.9 A on the normal, which IS the attack conformation; closest approach "
-        << network.getPeptideBonds().getClosestApproach() << " A, best weight "
-        << network.getPeptideBonds().getBestWeight();
+        << network.getReaction().getClosestApproach() << " A, best weight "
+        << network.getReaction().getBestWeight();
 
     // Six atoms pairwise is fifteen springs, of which six already existed (the
     // two residues' own), so nine are new.
@@ -255,64 +290,64 @@ TEST(PeptideBond, FormsTheFifteenSpringsOfItsOwnPsiRule)
 // would be a distance criterion wearing a chemistry name.
 TEST(PeptideBond, RefusesAnApproachInTheCarbonylPlane)
 {
-    RulesFile rules;
+    ReactionFile rules;
     spn::SpringNetwork network;
     configuration::Configuration config;
-    build(network, config, rules.path(), 2.9f, true, 1, 0, 2);
+    build(network, config, rules, 2.9f, true, 1, 0, 2);
 
     const unsigned before = network.getNumberOfSprings();
     network.run();
 
-    EXPECT_EQ(network.getPeptideBonds().getNumberOfBonds(), 0u)
+    EXPECT_EQ(network.getReaction().getNumberOfBonds(), 0u)
         << "bonded from inside the sp2 plane, where a nucleophile cannot reach the pi*";
     EXPECT_EQ(network.getNumberOfSprings(), before) << "springs were created for a bond that must not have formed";
     // The distance condition WAS met, so this test is about the angle and not
     // about the pair being out of range.
-    EXPECT_LT(network.getPeptideBonds().getClosestApproach(), config.peptidebond.distance)
+    EXPECT_LT(network.getReaction().getClosestApproach(), network.getReaction().getDistanceCriterion())
         << "the pair was out of range, so the angular condition was never the thing being tested";
-    EXPECT_LT(network.getPeptideBonds().getBestWeight(), config.peptidebond.weight);
+    EXPECT_LT(network.getReaction().getBestWeight(), network.getReaction().getWeightCriterion());
 }
 
 // Too far is too far, however good the angle.
 TEST(PeptideBond, RefusesAnApproachOutOfRange)
 {
-    RulesFile rules;
+    ReactionFile rules;
     spn::SpringNetwork network;
     configuration::Configuration config;
-    build(network, config, rules.path(), 6.0f, false, 1, 0, 2);
+    build(network, config, rules, 6.0f, false, 1, 0, 2);
 
     network.run();
-    EXPECT_EQ(network.getPeptideBonds().getNumberOfBonds(), 0u);
-    EXPECT_GT(network.getPeptideBonds().getClosestApproach(), config.peptidebond.distance);
+    EXPECT_EQ(network.getReaction().getNumberOfBonds(), 0u);
+    EXPECT_GT(network.getReaction().getClosestApproach(), network.getReaction().getDistanceCriterion());
 }
 
 // The dwell is what separates an approach from a fly-by, so it has to be a
 // count of steps and not a formality.
 TEST(PeptideBond, WaitsForTheDwellAndThenFormsExactlyOnce)
 {
-    RulesFile rules;
+    ReactionFile rules;
     const unsigned DWELL = 40;
 
     {
         spn::SpringNetwork tooshort;
         configuration::Configuration config;
-        build(tooshort, config, rules.path(), 2.9f, false, DWELL, 0, DWELL - 1);
+        build(tooshort, config, rules, 2.9f, false, DWELL, 0, DWELL - 1);
         tooshort.run();
-        EXPECT_EQ(tooshort.getPeptideBonds().getNumberOfBonds(), 0u)
+        EXPECT_EQ(tooshort.getReaction().getNumberOfBonds(), 0u)
             << "formed after " << DWELL - 1 << " steps although the dwell is " << DWELL;
     }
     {
         spn::SpringNetwork longenough;
         configuration::Configuration config;
-        build(longenough, config, rules.path(), 2.9f, false, DWELL, 0, 4 * DWELL);
+        build(longenough, config, rules, 2.9f, false, DWELL, 0, 4 * DWELL);
         longenough.run();
         // Exactly one: the pair must leave both candidate sets the moment it
         // bonds, or the next step makes the same bond again -- fifteen more
         // springs on the same six atoms, at whatever length they then have.
-        EXPECT_EQ(longenough.getPeptideBonds().getNumberOfBonds(), 1u)
-            << "a run four times the dwell made " << longenough.getPeptideBonds().getNumberOfBonds() << " bonds";
-        ASSERT_FALSE(longenough.getPeptideBonds().getBonds().empty());
-        EXPECT_GE(longenough.getPeptideBonds().getBonds().front().step, DWELL)
+        EXPECT_EQ(longenough.getReaction().getNumberOfBonds(), 1u)
+            << "a run four times the dwell made " << longenough.getReaction().getNumberOfBonds() << " bonds";
+        ASSERT_FALSE(longenough.getReaction().getBonds().empty());
+        EXPECT_GE(longenough.getReaction().getBonds().front().step, DWELL)
             << "formed before the dwell had elapsed";
     }
 }
@@ -322,14 +357,14 @@ TEST(PeptideBond, WaitsForTheDwellAndThenFormsExactlyOnce)
 // bond would be 830 kJ/mol appearing inside one timestep.
 TEST(PeptideBond, CostsNoEnergyAtTheInstantItForms)
 {
-    RulesFile rules;
+    ReactionFile rules;
     spn::SpringNetwork network;
     configuration::Configuration config;
-    const Pair idx = build(network, config, rules.path(), 2.9f, false, 1, 0, 2);
+    const Pair idx = build(network, config, rules, 2.9f, false, 1, 0, 2);
     network.run();
 
-    ASSERT_EQ(network.getPeptideBonds().getNumberOfBonds(), 1u);
-    const auto & bond = network.getPeptideBonds().getBonds().front();
+    ASSERT_EQ(network.getReaction().getNumberOfBonds(), 1u);
+    const auto & bond = network.getReaction().getBonds().front();
     for (size_t k = 0; k < bond.springs.size(); ++k)
     {
         const spn::Spring & s = network.getSpring(bond.springs[k]);
@@ -348,20 +383,20 @@ TEST(PeptideBond, CostsNoEnergyAtTheInstantItForms)
 // the case this whole term is about, two molecules warm enough to meet.
 TEST(PeptideBond, FormsUnderAThermostatToo)
 {
-    RulesFile rules;
+    ReactionFile rules;
     spn::SpringNetwork network;
     configuration::Configuration config;
-    build(network, config, rules.path(), 2.9f, false, 1, 0, 50);
+    build(network, config, rules, 2.9f, false, 1, 0, 50);
     config.thermostat.enable = true;
     config.thermostat.temperature = 50.0;   // warm enough to move, cold enough
     network.setup(config);                  // to leave the attack geometry alone
 
     network.run();
 
-    EXPECT_EQ(network.getPeptideBonds().getNumberOfBonds(), 1u)
+    EXPECT_EQ(network.getReaction().getNumberOfBonds(), 1u)
         << "no bond under a thermostat, where the same fixture makes one without; "
-        << "closest " << network.getPeptideBonds().getClosestApproach() << " A, weight "
-        << network.getPeptideBonds().getBestWeight();
+        << "closest " << network.getReaction().getClosestApproach() << " A, weight "
+        << network.getReaction().getBestWeight();
 }
 
 // PEPTIDYL TRANSFER. The leaving group of an aminoacyl-tRNA is not part of the
@@ -375,12 +410,12 @@ TEST(PeptideBond, FormsUnderAThermostatToo)
 // and for an ester's O3' is exactly one. Both cases below, from one rule.
 TEST(PeptideBond, BreaksTheEsterAndLeavesTheOxygenOnItsRibose)
 {
-    RulesFile rules;
+    ReactionFile rules;
     spn::SpringNetwork network;
     configuration::Configuration config;
     const unsigned RAMP = 40;
-    const Pair idx = build(network, config, rules.path(), 2.9f, false, 1, RAMP, RAMP + 10, true);
-    config.peptidebond.leaving = "OXT O3'";
+    const Pair idx = build(network, config, rules, 2.9f, false, 1, RAMP, RAMP + 10, true);
+    rules.write(1, RAMP, "OXT O3'");
     network.setup(config);
 
     ASSERT_TRUE(network.getParticle(idx.o3).isInSpringNeighbors(idx.c));
@@ -388,7 +423,7 @@ TEST(PeptideBond, BreaksTheEsterAndLeavesTheOxygenOnItsRibose)
 
     network.run();
 
-    ASSERT_EQ(network.getPeptideBonds().getNumberOfBonds(), 1u);
+    ASSERT_EQ(network.getReaction().getNumberOfBonds(), 1u);
     EXPECT_FALSE(network.getParticle(idx.o3).isInSpringNeighbors(idx.c))
         << "the ester did not break, so the peptide is still held by the tRNA that gave it";
     EXPECT_TRUE(network.getParticle(idx.o3).isInSpringNeighbors(idx.c3))
@@ -428,15 +463,15 @@ TEST(PeptideBond, BreaksTheEsterAndLeavesTheOxygenOnItsRibose)
 // have relaxed. See the memory note peptide-bond-has-no-free-energy.
 TEST(PeptideBond, FormingABondCostsAndReturnsTheSameEnergy)
 {
-    RulesFile rules;
+    ReactionFile rules;
     const unsigned RAMP = 2000;
     for (int ester = 0; ester < 2; ++ester)
     {
         spn::SpringNetwork network;
         configuration::Configuration config;
-        build(network, config, rules.path(), 2.9f, false, 1, RAMP, 1, ester == 1);
+        build(network, config, rules, 2.9f, false, 1, RAMP, 1, ester == 1);
         if (ester)
-            config.peptidebond.leaving = "O3'";
+            rules.write(1, RAMP, "O3'");
         config.sim.nbsteps = 1;
         network.setup(config);
 
@@ -448,7 +483,7 @@ TEST(PeptideBond, FormingABondCostsAndReturnsTheSameEnergy)
                 before = network.getSpringEnergy();
             peak = std::max(peak, network.getSpringEnergy());
         }
-        ASSERT_EQ(network.getPeptideBonds().getNumberOfBonds(), 1u);
+        ASSERT_EQ(network.getReaction().getNumberOfBonds(), 1u);
         EXPECT_NEAR(network.getSpringEnergy(), before, 1.0e-2f)
             << (ester ? "with an ester" : "without a leaving group")
             << ": the potential did not come back, so something now carries a formation energy -- "
@@ -466,12 +501,12 @@ TEST(PeptideBond, FormingABondCostsAndReturnsTheSameEnergy)
 // excluded from them would sit on top of the carbon for ever.
 TEST(PeptideBond, LetsTheLeavingGroupGo)
 {
-    RulesFile rules;
+    ReactionFile rules;
     spn::SpringNetwork network;
     configuration::Configuration config;
     const unsigned RAMP = 40;
-    const Pair idx = build(network, config, rules.path(), 2.9f, false, 1, RAMP, RAMP + 10);
-    config.peptidebond.leaving = "OXT";
+    const Pair idx = build(network, config, rules, 2.9f, false, 1, RAMP, RAMP + 10);
+    rules.write(1, RAMP, "OXT");
     network.setup(config);
 
     ASSERT_TRUE(network.getParticle(idx.oxt).isInSpringNeighbors(idx.c))
@@ -480,7 +515,7 @@ TEST(PeptideBond, LetsTheLeavingGroupGo)
 
     network.run();
 
-    ASSERT_EQ(network.getPeptideBonds().getNumberOfBonds(), 1u);
+    ASSERT_EQ(network.getReaction().getNumberOfBonds(), 1u);
     EXPECT_FALSE(network.getParticle(idx.oxt).isInSpringNeighbors(idx.c))
         << "the leaving group is still bound to the carbon it left";
     // And it left from FAR ENOUGH OUT. Released in place it would sit 1.2 A
@@ -507,13 +542,13 @@ TEST(PeptideBond, LetsTheLeavingGroupGo)
 // gains a partner, which is what a tRNA-esterified one does.
 TEST(PeptideBond, KeepsEverythingWhenNoLeavingGroupIsNamed)
 {
-    RulesFile rules;
+    ReactionFile rules;
     spn::SpringNetwork network;
     configuration::Configuration config;
-    const Pair idx = build(network, config, rules.path(), 2.9f, false, 1, 0, 2);
+    const Pair idx = build(network, config, rules, 2.9f, false, 1, 0, 2);
     network.run();
 
-    ASSERT_EQ(network.getPeptideBonds().getNumberOfBonds(), 1u);
+    ASSERT_EQ(network.getReaction().getNumberOfBonds(), 1u);
     EXPECT_TRUE(network.getParticle(idx.oxt).isInSpringNeighbors(idx.c));
 }
 
@@ -529,10 +564,10 @@ TEST(PeptideBond, KeepsEverythingWhenNoLeavingGroupIsNamed)
 // new springs hold together.
 TEST(PeptideBond, ReleasesTheHydrogenBondItHasJustMadeCovalent)
 {
-    RulesFile rules;
+    ReactionFile rules;
     spn::SpringNetwork network;
     configuration::Configuration config;
-    const Pair idx = build(network, config, rules.path(), 2.9f, false, 1, 20, 200);
+    const Pair idx = build(network, config, rules, 2.9f, false, 1, 20, 200);
 
     // The same two atoms the bond will be made between, as a donor/acceptor
     // couple: at 2.9 A with both sites aimed at each other this is exactly what
@@ -546,7 +581,7 @@ TEST(PeptideBond, ReleasesTheHydrogenBondItHasJustMadeCovalent)
 
     network.run();
 
-    ASSERT_EQ(network.getPeptideBonds().getNumberOfBonds(), 1u);
+    ASSERT_EQ(network.getReaction().getNumberOfBonds(), 1u);
     EXPECT_TRUE(network.getParticle(idx.c).isInSpringNeighbors(idx.n));
     EXPECT_FALSE(network.areHydrogenBonded(idx.c, idx.n))
         << "the pair is covalently bonded and still holds a hydrogen bond slot on each other";
@@ -558,15 +593,15 @@ TEST(PeptideBond, ReleasesTheHydrogenBondItHasJustMadeCovalent)
 // length: the rest lengths are drawn to an ideal trans peptide plane.
 TEST(PeptideBond, TheRampPullsTheBondToItsIdealLength)
 {
-    RulesFile rules;
+    ReactionFile rules;
     const unsigned RAMP = 50;
     spn::SpringNetwork network;
     configuration::Configuration config;
-    const Pair idx = build(network, config, rules.path(), 2.9f, false, 1, RAMP, RAMP + 20);
+    const Pair idx = build(network, config, rules, 2.9f, false, 1, RAMP, RAMP + 20);
     network.run();
 
-    ASSERT_EQ(network.getPeptideBonds().getNumberOfBonds(), 1u);
-    const auto & bond = network.getPeptideBonds().getBonds().front();
+    ASSERT_EQ(network.getReaction().getNumberOfBonds(), 1u);
+    const auto & bond = network.getReaction().getBonds().front();
 
     // The C-N spring specifically: 1.329 A is Engh & Huber's peptide bond, and
     // it is the one distance a reader will check.
@@ -589,8 +624,8 @@ TEST(PeptideBond, TheRampPullsTheBondToItsIdealLength)
         << "the rest length reached 1.329 A but the two atoms stayed apart";
 }
 
-// peptidebond.sites WINS over whatever tagged the particle, and that is the
-// point of giving this term its own file.
+// THE .react's SITE WINS over whatever tagged the particle, and that is the
+// point of the reaction declaring its own attack geometry.
 //
 // The attack site used to be read from the particle's hydrogen-bond fields,
 // which only DonorAcceptorRuleReader fills -- so a peptide-bond parameter had
@@ -603,42 +638,43 @@ TEST(PeptideBond, TheRampPullsTheBondToItsIdealLength)
 // same out-of-plane approach must FORM with the file and must NOT form without
 // it. Either half alone would also pass if the file were ignored and the
 // particle happened to agree.
-TEST(PeptideBond, TakesItsAttackSiteFromItsOwnFileRatherThanTheHydrogenBondTable)
+TEST(PeptideBond, TakesItsAttackSiteFromItsOwnFileAndNotFromTheParticle)
 {
-    RulesFile rules;
+    // The particle is tagged with the WRONG site in both halves, and the file
+    // says the opposite of itself between them. If the file governs, the bond
+    // follows the file and not the tag -- both ways round, which the old form of
+    // this test could not show: it compared "with a .psite" against "without
+    // one", and a .react always carries its sites.
+    const auto tagWrongly = [](spn::SpringNetwork & network, const Pair & idx, int mode, float angle)
+    { network.getParticle(idx.c).setLobes(mode, angle); };
 
-    const std::string sitepath = biospring::tests::temp_path(".psite");
-    std::ofstream(sitepath) << "# the real Burgi-Dunitz site: out of the (C, O, CA) plane\n"
-                               "ALA  C  O  ^CA:75\n";
-
-    const auto tagWrongly = [](spn::SpringNetwork & network, const Pair & idx)
-    { network.getParticle(idx.c).setLobes(spn::Particle::HBOND_LOBES_IN_PLANE, 62.0f); };
-
-    // With the file: the site is the file's, so an out-of-plane approach is the
-    // right one and the bond forms.
+    // The file declares the real Burgi-Dunitz site, out of the (C, O, CA) plane,
+    // and the particle is tagged IN plane. The out-of-plane approach is the
+    // right one, so the bond forms.
     {
+        ReactionFile rules;
         spn::SpringNetwork network;
         configuration::Configuration config;
-        const Pair idx = build(network, config, rules.path(), 2.6f, false, 1, 1, 2, false, sitepath);
-        tagWrongly(network, idx);
+        const Pair idx = build(network, config, rules, 2.6f, false, 1, 1, 2, false, "SITE     E    EO    ^ECA:75");
+        tagWrongly(network, idx, spn::Particle::HBOND_LOBES_IN_PLANE, 62.0f);
         network.run();
-        EXPECT_EQ(network.getPeptideBonds().getNumberOfBonds(), 1u)
-            << "the .psite declares an out-of-plane site, so this approach must be accepted";
+        EXPECT_EQ(network.getReaction().getNumberOfBonds(), 1u)
+            << "the file declares an out-of-plane site, so this approach must be accepted";
     }
 
-    // Without it: the term falls back to the particle, which says the lobes are
-    // IN the plane, and the very same approach is refused.
+    // Now the file says IN plane and the particle is tagged out of plane. The
+    // very same approach must be refused -- by the file, again.
     {
+        ReactionFile rules;
         spn::SpringNetwork network;
         configuration::Configuration config;
-        const Pair idx = build(network, config, rules.path(), 2.6f, false, 1, 1, 2);
-        tagWrongly(network, idx);
+        const Pair idx = build(network, config, rules, 2.6f, false, 1, 1, 2, false, "SITE     E    EO    ~ECA:62");
+        tagWrongly(network, idx, spn::Particle::HBOND_LOBES_OUT_OF_PLANE, 75.0f);
         network.run();
-        EXPECT_EQ(network.getPeptideBonds().getNumberOfBonds(), 0u)
-            << "with no .psite the particle's own (wrong) site is used, and it refuses this approach";
+        EXPECT_EQ(network.getReaction().getNumberOfBonds(), 0u)
+            << "the file declares an in-plane site, so an out-of-plane approach must be refused even though the "
+               "particle is tagged for one";
     }
-
-    std::remove(sitepath.c_str());
 }
 
 #ifdef OPENCL_SUPPORT
@@ -665,16 +701,18 @@ TEST(PeptideBond, TheDeviceKeepsItsOneFourListsAcrossTheBond)
 
     spn::SpringNetwork cpu;
     configuration::Configuration ccpu;
-    RulesFile rulescpu;
-    build(cpu, ccpu, rulescpu.path(), 2.8f, false, DWELL, RAMP, STEPS, true, "", true);
+    ReactionFile rulescpu;
+    build(cpu, ccpu, rulescpu, 2.8f, false, DWELL, RAMP, STEPS, true,
+          "SITE     E    EO    ^ECA:75", true);
     cpu.run();
-    ASSERT_EQ(cpu.getPeptideBonds().getNumberOfBonds(), 1u)
+    ASSERT_EQ(cpu.getReaction().getNumberOfBonds(), 1u)
         << "the CPU did not form the bond, so there is no rewrite to test";
 
     SpringNetworkOpenCL gpu;
     configuration::Configuration cgpu;
-    RulesFile rulesgpu;
-    build(gpu, cgpu, rulesgpu.path(), 2.8f, false, DWELL, RAMP, STEPS, true, "", true);
+    ReactionFile rulesgpu;
+    build(gpu, cgpu, rulesgpu, 2.8f, false, DWELL, RAMP, STEPS, true,
+          "SITE     E    EO    ^ECA:75", true);
     // Only worth comparing if there ARE 1-4 pairs to get wrong. Counted on the
     // CPU network, which is built from the same call: SpringNetworkOpenCL keeps
     // getNumberOfParticles() private, it holds _nbparticlesocl instead.
@@ -684,7 +722,7 @@ TEST(PeptideBond, TheDeviceKeepsItsOneFourListsAcrossTheBond)
     ASSERT_GT(pairs, 0u) << "no 1-4 pair in this mesh: the comparison would be vacuous";
     gpu.run();
 
-    EXPECT_EQ(gpu.getPeptideBonds().getNumberOfBonds(), 1u) << "the device did not form the bond";
+    EXPECT_EQ(gpu.getReaction().getNumberOfBonds(), 1u) << "the device did not form the bond";
     const float ss = std::max(std::abs(cpu.getStericEnergy()), 1.0f);
     const float sc = std::max(std::abs(cpu.getElectrostaticEnergy()), 1.0f);
     EXPECT_NEAR(gpu.getStericEnergy(), cpu.getStericEnergy(), 0.02f * ss)

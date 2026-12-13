@@ -8,7 +8,7 @@
 
 #include "configuration/Configuration.hpp"
 #include "reduce/ReduceRuleContainer.hpp"
-#include "rigidbodygroup/RigidBodyRuleContainer.hpp"
+#include "IO/ReactionRule.h"
 
 namespace biospring
 {
@@ -40,7 +40,7 @@ class SpringNetwork;
 // meet in solution are not neighbours in anybody's file. So the pair is chosen
 // geometrically and the rule is resolved against it -- unprefixed names in the
 // residue that brings the carbonyl, "+" names in the one that brings the amine.
-class PeptideBondFormation
+class Reaction
 {
   public:
     // One bond that has been made. Kept for the ramp, for the log, and because
@@ -67,7 +67,7 @@ class PeptideBondFormation
 
     // Reads the rules and resolves the two atom names. Does nothing, and stays
     // disabled, when the setting is off.
-    void setup(SpringNetwork & network, const configuration::PeptideBondSetting & settings);
+    void setup(SpringNetwork & network, const configuration::ReactionSetting & settings);
 
     bool isEnabled() const { return _enabled; }
 
@@ -81,10 +81,10 @@ class PeptideBondFormation
     // own COPY of them does, or the bond forms and then never contracts.
     bool isRamping(unsigned iteration) const
     {
-        if (_settings.ramp == 0)
+        if (_ramp == 0)
             return false;
         for (const Bond & bond : _bonds)
-            if (iteration > bond.step && iteration <= bond.step + _settings.ramp)
+            if (iteration > bond.step && iteration <= bond.step + _ramp)
                 return true;
         return false;
     }
@@ -97,6 +97,13 @@ class PeptideBondFormation
     // so a run that never bonds can be asked which of the two conditions it is
     // failing rather than only that it failed.
     float getClosestApproach() const { return _closest; }
+    // The criteria themselves, which used to be read off the .msp and now
+    // come from the .react, so the report quotes what actually gated.
+    float getDistanceCriterion() const { return _distance; } // A
+    float getWeightCriterion() const { return _weight; }     // 0..1
+    // kJ/mol the last firing armed into the STROKE springs; 0 when the
+    // reaction declares none and delivers only what its product stores.
+    double getArmedEnergy() const { return _armed; }
     float getBestWeight() const { return _bestweight; }
 
   protected:
@@ -171,14 +178,31 @@ class PeptideBondFormation
     // so one file in plain PDB names serves a reduced network and an unreduced
     // one alike -- unlike the .hbond table, which needs one file per naming
     // convention because its reader has no translation.
-    void _resolveSites(const SpringNetwork & network, const std::string & path);
+    void _resolveSites(const SpringNetwork & network);
 
     bool _enabled = false;
-    configuration::PeptideBondSetting _settings{"peptidebond"};
-    rigidbodygroup::RigidBodyRuleContainer _rules;
+    configuration::ReactionSetting _settings{"reaction"};
+    // The one reaction of the .react that reaction.group names. Everything
+    // below that used to come from three files and a colon-separated setting
+    // now comes from here.
+    io::ReactionRule _rule;
     std::string _electrophilename; // "C"
     std::string _nucleophilename;  // "N"
-    std::string _suffix;           // "_PSI"
+    // Read from the .react rather than the .msp: they describe the chemistry.
+    float _distance = 0.0f; // A
+    float _weight = 0.0f;   // 0..1, required at BOTH ends
+    unsigned _dwellsteps = 0; // consecutive steps the two conditions must hold
+    unsigned _ramp = 0;     // steps the targets travel over
+    unsigned _repeat = 0;   // 0 = once per pair; >0 = a motor
+
+    // THE WORK THE REACTION DELIVERS, armed by the reaction and not by a
+    // step counter. The retired powerstroke fired on
+    // "iteration == powerstroke.step" while the bond it was meant to serve
+    // fired on geometry, and the two never spoke.
+    std::vector<unsigned> _strokespring; // index in the network
+    std::vector<float> _strokeborn;      // A, where the current ramp started
+    std::vector<float> _strokeaim;       // A, where it is going
+    double _armed = 0.0;                 // kJ/mol the last arming put in
 
     // Particles grouped by residue, in topology order, and the residue each
     // particle belongs to. Both are fixed for the run.

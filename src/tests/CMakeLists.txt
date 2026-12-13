@@ -97,8 +97,7 @@ set(TEST_MODULES
     HydrogenBondGroups
     HydrogenBondIsostericity
     HydrogenBondAssignment
-    PeptideBond
-    PowerStroke
+    Reaction
     Scale14
     PeptideSite
     StaticBondBuilder

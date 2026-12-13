@@ -1,6 +1,5 @@
-#include "spn/PeptideBond.h"
+#include "spn/Reaction.h"
 
-#include "IO/PeptideSiteRuleReader.h"
 
 #include <array>
 #include <map>
@@ -10,7 +9,7 @@
 #include <cmath>
 
 #include "IO/ReduceRuleReader.h"
-#include "IO/RigidBodyRuleReader.h"
+#include "IO/ReactionRuleReader.h"
 #include "forcefield/energy/hydrogenbond.hpp"
 #include "logging.h"
 #include "spn/SpringNetwork.h"
@@ -235,7 +234,7 @@ float curveSpan(const std::vector<SpringNetwork::TorsionTable> & tables, unsigne
 
 } // namespace
 
-void PeptideBondFormation::setup(SpringNetwork & network, const configuration::PeptideBondSetting & settings)
+void Reaction::setup(SpringNetwork & network, const configuration::ReactionSetting & settings)
 {
     _enabled = false;
     if (!settings.enable)
@@ -244,16 +243,37 @@ void PeptideBondFormation::setup(SpringNetwork & network, const configuration::P
     _settings = settings;
 
     if (settings.path.empty())
-        logging::die("peptidebond.enable is on but peptidebond.path names no .rbody file: the new springs are made "
-                     "by the model's own rules, so there is nothing to make them with.");
+        logging::die("reaction.enable is on but reaction.path names no .react file: a reaction is its two templates, "
+                     "so there is nothing to fire.");
+    if (settings.group.empty())
+        logging::die("reaction.enable is on but reaction.group names no reaction: a .react may carry several, and a "
+                     "run fires one.");
 
-    const auto fields = utils::string::split(settings.bond, ":");
-    if (fields.size() != 2 || fields[0].empty() || fields[1].empty())
-        logging::die("peptidebond.bond = '%s': expected '<electrophile>:<nucleophile>', e.g. 'C:N'.",
-                     settings.bond.c_str());
-    _electrophilename = fields[0];
-    _nucleophilename = fields[1];
-    _suffix = "_" + settings.group;
+    io::ReactionRuleReader reader(settings.path);
+    reader.read();
+    const io::ReactionRule * found = reader.rule(settings.group);
+    if (found == nullptr)
+        logging::die("reaction.group = '%s': %s declares no reaction of that name.", settings.group.c_str(),
+                     settings.path.c_str());
+    _rule = *found;
+
+    // The PAIR's two ends, by the name their ATOM records give. The reader has
+    // already refused a PAIR whose ends are not declared, so these resolve.
+    for (const io::ReactionAtom & atom : _rule.atoms)
+    {
+        if (atom.label == _rule.pairFirst)
+            _electrophilename = atom.name;
+        if (atom.label == _rule.pairSecond)
+            _nucleophilename = atom.name;
+    }
+
+    // The criteria come from the file now. They describe the chemistry, and a
+    // .msp that set them could disagree with the templates they belong to.
+    _distance = _rule.distance;
+    _weight = _rule.weight;
+    _dwellsteps = _rule.dwell;
+    _ramp = _rule.ramp;
+    _repeat = _rule.repeat;
 
     _hastranslation = false;
     // peptidebond.naming is now only for a topology built before the reduction
@@ -266,10 +286,6 @@ void PeptideBondFormation::setup(SpringNetwork & network, const configuration::P
         _translation = naming.rules();
         _hastranslation = true;
     }
-
-    rigidbodygroup::RigidBodyRuleReader reader(settings.path);
-    reader.read();
-    _rules = reader.rules();
 
     // Group the particles by residue, in topology order. The same grouping
     // RigidBodyBuilder makes at build time, and for the same reason: a rule
@@ -294,8 +310,8 @@ void PeptideBondFormation::setup(SpringNetwork & network, const configuration::P
     // result.
     _sites.clear();
     _hassites = false;
-    if (!settings.sites.empty())
-        _resolveSites(network, settings.sites);
+    if (!_rule.sites.empty())
+        _resolveSites(network);
 
     // The candidates: an atom of the right name, in a residue the rules cover,
     // whose terminus is not already used.
@@ -309,11 +325,11 @@ void PeptideBondFormation::setup(SpringNetwork & network, const configuration::P
             _nucleophiles.push_back(i);
     }
 
-    logging::info("Peptide bond formation: %zu free %s and %zu free %s, rules '%s' group '%s'.", _electrophiles.size(),
+    logging::info("Reaction: %zu free %s and %zu free %s, rules '%s' group '%s'.", _electrophiles.size(),
                   _electrophilename.c_str(), _nucleophiles.size(), _nucleophilename.c_str(), settings.path.c_str(),
                   settings.group.c_str());
     if (_electrophiles.empty() || _nucleophiles.empty())
-        logging::warning("Peptide bond formation: one of the two candidate sets is empty, so no bond can ever form. "
+        logging::warning("Reaction: one of the two candidate sets is empty, so no bond can ever form. "
                       "Check peptidebond.bond against the atom names this network actually carries.");
 
     // Without a site the angular factor is 1 and the only condition left is the
@@ -336,22 +352,19 @@ void PeptideBondFormation::setup(SpringNetwork & network, const configuration::P
             ++pointed;
     const char * where = _hassites ? "in peptidebond.sites" : "in a .psite file named by peptidebond.sites";
     if (sited < _electrophiles.size())
-        logging::warning("Peptide bond formation: %zu of %zu %s atoms carry no out-of-plane lobe site, so for those "
+        logging::warning("Reaction: %zu of %zu %s atoms carry no out-of-plane lobe site, so for those "
                          "the Burgi-Dunitz condition cannot be evaluated and peptidebond.weight is inert -- the "
                          "factor is SKIPPED, which makes a bond form more readily, not less. Declare them %s as "
                          "'<res> %s O ^CA:75'.",
                          _electrophiles.size() - sited, _electrophiles.size(), _electrophilename.c_str(), where,
                          _electrophilename.c_str());
     if (pointed < _nucleophiles.size())
-        logging::warning("Peptide bond formation: %zu of %zu %s atoms have no direction, so for those the attack "
+        logging::warning("Reaction: %zu of %zu %s atoms have no direction, so for those the attack "
                          "angle at the NITROGEN is not judged either. Declare them %s as '<res> %s CA'.",
                          _nucleophiles.size() - pointed, _nucleophiles.size(), _nucleophilename.c_str(), where,
                          _nucleophilename.c_str());
 
-    _leaving.clear();
-    for (const std::string & name : utils::string::split(settings.leaving, " "))
-        if (!name.empty())
-            _leaving.push_back(name);
+    _leaving = _rule.sleep;
 
     _learnTorsionPattern(network);
 
@@ -373,72 +386,77 @@ void PeptideBondFormation::setup(SpringNetwork & network, const configuration::P
 // with two different tables, and the table INDEX is this network's own. So the
 // pattern is LEARNED from a peptide bond the structure already has rather than
 // written down here: whatever pdb2spn built, this builds the same.
-void PeptideBondFormation::_resolveSites(const SpringNetwork & network, const std::string & path)
+// Resolves the PAIR's two sites onto every particle that can be one of its
+// ends.
+//
+// A .psite needed one line per residue -- AC, RC, NC and seventeen more --
+// because a group name is per residue. A .react needs two, because a name is
+// matched through _isNamed, which tries the name the topology carries and then
+// the name it carried before a .grp renamed it: every carbonyl carbon was "C".
+// The antecedents are LABELS, looked up to names the same way, and sought in
+// the particle's own residue.
+void Reaction::_resolveSites(const SpringNetwork & network)
 {
-    io::PeptideSiteRuleReader reader(path);
-    reader.read();
-
-    // Grouped by residue name so a particle only tests the handful of lines
-    // that could apply to it. The ATOM name is matched through _isNamed, which
-    // tries the name the topology carries and the one it carried before a .grp
-    // renamed it.
-    std::map<std::string, std::vector<std::pair<std::string, io::PeptideSite>>> byresidue;
-    for (const auto & entry : reader.rules())
-        byresidue[entry.first.first].push_back({entry.first.second, entry.second});
+    std::map<std::string, std::string> nameof;
+    for (const io::ReactionAtom & atom : _rule.atoms)
+        nameof[atom.label] = atom.name;
 
     _sites.assign(network.getNumberOfParticles(), Site());
     unsigned resolved = 0, missing = 0;
-    for (unsigned i = 0; i < network.getNumberOfParticles(); ++i)
+    for (const io::ReactionSite & declared : _rule.sites)
     {
-        const auto family = byresidue.find(network.getParticle(i).getResName());
-        if (family == byresidue.end())
+        const auto own = nameof.find(declared.label);
+        if (own == nameof.end())
+            continue; // the reader refuses this; belt and braces
+        const auto ante = nameof.find(declared.antecedent);
+        if (ante == nameof.end())
             continue;
-        const io::PeptideSite * rule = nullptr;
-        for (const auto & candidate : family->second)
-            if (_isNamed(network, i, candidate.first))
-            {
-                rule = &candidate.second;
-                break;
-            }
-        if (rule == nullptr)
-            continue;
-        const int a1 = _atomInResidue(network, _residueof[i], rule->antecedent);
-        if (a1 < 0)
+
+        for (unsigned i = 0; i < network.getNumberOfParticles(); ++i)
         {
-            ++missing;
-            continue;
-        }
-        Site site;
-        site.antecedent = a1;
-        if (!rule->antecedent2.empty())
-        {
-            const int a2 = _atomInResidue(network, _residueof[i], rule->antecedent2);
-            // A second reference that is not there is not an error: the site
-            // keeps the single-antecedent direction, which is degraded but
-            // valid. Lobes without their plane would not be.
-            if (a2 >= 0)
+            if (!_isNamed(network, i, own->second))
+                continue;
+            const int a1 = _atomInResidue(network, _residueof[i], ante->second);
+            if (a1 < 0)
             {
-                site.antecedent2 = a2;
-                site.mode = rule->lobeMode;
-                const float r = rule->lobeAngle * static_cast<float>(M_PI) / 180.0f;
-                site.cosangle = std::cos(r);
-                site.sinangle = std::sin(r);
-            }
-            else
                 ++missing;
+                continue;
+            }
+            Site site;
+            site.antecedent = a1;
+            if (!declared.antecedent2.empty())
+            {
+                const auto plane = nameof.find(declared.antecedent2);
+                const int a2 =
+                    (plane == nameof.end()) ? -1 : _atomInResidue(network, _residueof[i], plane->second);
+                // A second reference that is not there is not an error: the site
+                // keeps the single-antecedent direction, which is degraded but
+                // valid. Lobes without their plane would not be.
+                if (a2 >= 0)
+                {
+                    site.antecedent2 = a2;
+                    site.mode = declared.lobeMode;
+                    const float r = declared.lobeAngle * static_cast<float>(M_PI) / 180.0f;
+                    site.cosangle = std::cos(r);
+                    site.sinangle = std::sin(r);
+                }
+                else
+                    ++missing;
+            }
+            _sites[i] = site;
+            ++resolved;
         }
-        _sites[i] = site;
-        ++resolved;
     }
     _hassites = true;
-    logging::info("Peptide bond formation: %u reactive site(s) resolved from '%s'.", resolved, path.c_str());
+    logging::info("Reaction '%s': %u reactive site(s) resolved from %zu declaration(s).", _rule.name.c_str(), resolved,
+                  _rule.sites.size());
     if (missing > 0)
-        logging::warning("Peptide bond formation: %u site(s) in '%s' name an atom absent from their residue, so "
-                         "they are undirected or have no plane.",
-                         missing, path.c_str());
+        logging::warning("Reaction '%s': %u site(s) name an atom absent from their residue, so they are undirected "
+                         "or have no plane.",
+                         _rule.name.c_str(), missing);
 }
 
-PeptideBondFormation::Site PeptideBondFormation::_siteInputs(const SpringNetwork & network, unsigned index) const
+Reaction::Site Reaction::_siteInputs(const SpringNetwork & network, unsigned index) const
 {
     if (_hassites)
         return _sites[index];
@@ -452,7 +470,7 @@ PeptideBondFormation::Site PeptideBondFormation::_siteInputs(const SpringNetwork
     return s;
 }
 
-void PeptideBondFormation::_learnTorsionPattern(const SpringNetwork & network)
+void Reaction::_learnTorsionPattern(const SpringNetwork & network)
 {
     _torsionpattern.clear();
     const std::vector<SpringNetwork::TorsionTable> & tables = network.getTorsionTables();
@@ -511,7 +529,7 @@ void PeptideBondFormation::_learnTorsionPattern(const SpringNetwork & network)
         if (!conflicting[which])
         {
             conflicting[which] = true;
-            logging::warning("Peptide bond formation: this network describes the %s-%s torsion %s-%s-%s-%s with "
+            logging::warning("Reaction: this network describes the %s-%s torsion %s-%s-%s-%s with "
                              "two different curves (tables %u and %u, spanning %.3f and %.3f kJ/mol). The first "
                              "is the one a new bond will get. Two residue types whose parameters genuinely "
                              "differ -- proline's omega against anyone else's -- cannot both be honoured by a "
@@ -522,19 +540,19 @@ void PeptideBondFormation::_learnTorsionPattern(const SpringNetwork & network)
         }
     }
     if (_torsionpattern.empty())
-        logging::warning("Peptide bond formation: this network carries no torsion across an existing %s-%s bond, so "
+        logging::warning("Reaction: this network carries no torsion across an existing %s-%s bond, so "
                          "there is no pattern to copy and a new bond's omega will be FREE -- the fifteen springs "
                          "resist a 15 degree twist with 0.24 kJ/mol. Build the network with -bondedinteraction and "
                          "-dihedralbackbone, on a structure that already contains one such bond.",
                          _electrophilename.c_str(), _nucleophilename.c_str());
     else
-        logging::info("Peptide bond formation: %zu torsion pattern(s) learned from this network's own %s-%s "
+        logging::info("Reaction: %zu torsion pattern(s) learned from this network's own %s-%s "
                       "torsions. A new bond gets those whose two outer atoms both exist in the pair of residues "
                       "at hand, so a proline's and anyone else's are both carried and only one set fires.",
                       _torsionpattern.size(), _electrophilename.c_str(), _nucleophilename.c_str());
 }
 
-void PeptideBondFormation::_addTorsions(SpringNetwork & network, unsigned electrophile, unsigned nucleophile)
+void Reaction::_addTorsions(SpringNetwork & network, unsigned electrophile, unsigned nucleophile)
 {
     const unsigned own = _residueof[electrophile];
     const unsigned next = _residueof[nucleophile];
@@ -559,7 +577,7 @@ void PeptideBondFormation::_addTorsions(SpringNetwork & network, unsigned electr
     logging::info("    omega: %zu torsion(s) placed across the new bond.", placed.size());
 }
 
-std::string PeptideBondFormation::_translate(const std::string & resname, const std::string & name) const
+std::string Reaction::_translate(const std::string & resname, const std::string & name) const
 {
     if (!_hastranslation)
         return "";
@@ -569,7 +587,7 @@ std::string PeptideBondFormation::_translate(const std::string & resname, const 
     return "";
 }
 
-std::string PeptideBondFormation::_original(const SpringNetwork & network, unsigned particle) const
+std::string Reaction::_original(const SpringNetwork & network, unsigned particle) const
 {
     const Particle & p = network.getParticle(particle);
     if (!p.getOriginalName().empty())
@@ -582,7 +600,7 @@ std::string PeptideBondFormation::_original(const SpringNetwork & network, unsig
     return p.getName();
 }
 
-bool PeptideBondFormation::_isNamed(const SpringNetwork & network, unsigned particle, const std::string & name) const
+bool Reaction::_isNamed(const SpringNetwork & network, unsigned particle, const std::string & name) const
 {
     const Particle & p = network.getParticle(particle);
     if (p.getName() == name)
@@ -594,7 +612,7 @@ bool PeptideBondFormation::_isNamed(const SpringNetwork & network, unsigned part
     return !renamed.empty() && p.getName() == renamed;
 }
 
-bool PeptideBondFormation::_isFree(const SpringNetwork & network, unsigned particle, const std::string & other) const
+bool Reaction::_isFree(const SpringNetwork & network, unsigned particle, const std::string & other) const
 {
     const Particle & p = network.getParticle(particle);
     for (const auto & entry : p.getSpringNeighbors())
@@ -609,7 +627,7 @@ bool PeptideBondFormation::_isFree(const SpringNetwork & network, unsigned parti
     return true;
 }
 
-int PeptideBondFormation::_atomInResidue(const SpringNetwork & network, unsigned residue,
+int Reaction::_atomInResidue(const SpringNetwork & network, unsigned residue,
                                          const std::string & name) const
 {
     for (unsigned i : _residues[residue])
@@ -618,7 +636,7 @@ int PeptideBondFormation::_atomInResidue(const SpringNetwork & network, unsigned
     return -1;
 }
 
-unsigned PeptideBondFormation::update(SpringNetwork & network, unsigned iteration)
+unsigned Reaction::update(SpringNetwork & network, unsigned iteration)
 {
     if (!_enabled)
         return 0;
@@ -681,14 +699,14 @@ unsigned PeptideBondFormation::update(SpringNetwork & network, unsigned iteratio
                 weight *= forcefield::hydrogen_bond_angular_factor(sn.hhat.dot(-vhat));
             _bestweight = std::max(_bestweight, weight);
 
-            if (distance > _settings.distance || weight < _settings.weight)
+            if (distance > _distance || weight < _weight)
             {
                 _dwell.erase(pairKey(e, n));
                 continue;
             }
 
             const unsigned held = ++_dwell[pairKey(e, n)];
-            if (held >= _settings.dwell)
+            if (held >= _dwellsteps)
                 ready.emplace_back(e, n);
         }
     }
@@ -722,51 +740,40 @@ unsigned PeptideBondFormation::update(SpringNetwork & network, unsigned iteratio
     return made;
 }
 
-void PeptideBondFormation::_form(SpringNetwork & network, unsigned electrophile, unsigned nucleophile,
+void Reaction::_form(SpringNetwork & network, unsigned electrophile, unsigned nucleophile,
                                  unsigned iteration)
 {
-    const std::string & resname = network.getParticle(electrophile).getResName();
-
-    // BY VALUE. get_rules_for_residue builds and returns a fresh container, so a
-    // pointer into it dangles the moment the loop that produced it ends -- which
-    // read as an empty atom set and made a bond with no springs at all.
-    rigidbodygroup::RigidBodyRule chosen;
-    bool found = false;
-    for (const rigidbodygroup::RigidBodyRule & rule : _rules.get_rules_for_residue(resname))
-    {
-        const std::string & name = rule.getName();
-        if (name.size() >= _suffix.size() && name.compare(name.size() - _suffix.size(), _suffix.size(), _suffix) == 0)
-        {
-            chosen = rule;
-            found = true;
-            break;
-        }
-    }
-    if (!found)
-    {
-        logging::warning("Peptide bond formation: residue '%s' has no '*%s' rule, so the bond it just made carries no "
-                      "springs. Nothing is bonded.",
-                      resname.c_str(), _suffix.c_str());
-        return;
-    }
-
+    // THE PRODUCT'S ATOMS COME FROM THE MESH, not from a reduction rule that
+    // happened to group them. reaction.group used to name an .rbody suffix, so
+    // the springs a bond made were whatever a COARSE-GRAIN rule listed.
+    //
     // Which reference atom each resolved particle is, so the ramp knows where to
-    // draw it to. Built alongside the resolution rather than from the particle
-    // names, because the "+" prefix is what distinguishes the two CA.
+    // draw it to. referenceGeometry keys on these names and tells the two CA
+    // apart by a "+" prefix meaning "the residue the nucleophile is in" -- which
+    // is exactly what a MESH label's pivot says, so the prefix is rebuilt from
+    // it and that construction is left untouched.
     const unsigned own = _residueof[electrophile];
     const unsigned next = _residueof[nucleophile];
+    std::map<std::string, const io::ReactionAtom *> atomof;
+    for (const io::ReactionAtom & atom : _rule.atoms)
+        atomof[atom.label] = &atom;
+
     std::vector<unsigned> resolved;
     std::vector<std::string> refname;
-    for (const std::string & atomname : chosen.getAtomNames())
+    for (const std::string & label : _rule.mesh)
     {
-        if (!atomname.empty() && atomname[0] == '-')
-            continue;
-        const bool plus = !atomname.empty() && atomname[0] == '+';
-        const int found = _atomInResidue(network, plus ? next : own, plus ? atomname.substr(1) : atomname);
+        const auto entry = atomof.find(label);
+        if (entry == atomof.end())
+            continue; // the reader refuses this; belt and braces
+        const io::ReactionAtom & atom = *entry->second;
+        // On the nucleophile's side when the label IS that end, or is pivoted on
+        // it. Everything else is the electrophile's residue.
+        const bool plus = (label == _rule.pairSecond) || (atom.pivot == _rule.pairSecond);
+        const int found = _atomInResidue(network, plus ? next : own, atom.name);
         if (found < 0)
             continue;
         resolved.push_back(static_cast<unsigned>(found));
-        refname.push_back(atomname);
+        refname.push_back(plus ? "+" + atom.name : atom.name);
     }
 
     Bond bond;
@@ -784,9 +791,9 @@ void PeptideBondFormation::_form(SpringNetwork & network, unsigned electrophile,
     std::vector<Vector3f> reference;
     const bool ramped = referenceGeometry(here, refname, _electrophilename, _nucleophilename, reference);
     if (!ramped)
-        logging::warning("Peptide bond formation: rule '%s' does not name the atoms a peptide plane is built from "
+        logging::warning("Reaction '%s': its MESH does not name the atoms a peptide plane is built from "
                          "(CA, %s, +%s, +CA), so its springs keep the length they were born at.",
-                         chosen.getName().c_str(), _electrophilename.c_str(), _nucleophilename.c_str());
+                         _rule.name.c_str(), _electrophilename.c_str(), _nucleophilename.c_str());
 
     for (size_t i = 0; i < resolved.size(); ++i)
     {
@@ -821,10 +828,10 @@ void PeptideBondFormation::_form(SpringNetwork & network, unsigned electrophile,
                   network.getParticle(nucleophile).getChainName().c_str(), bond.springs.size());
 
     if (bond.springs.empty())
-        logging::warning("Peptide bond formation: rule '%s' created no spring for this pair -- every atom it names "
-                         "was already sprung, or none of them was found. The bond is recorded and will not be "
-                         "attempted again, but nothing holds it.",
-                         chosen.getName().c_str());
+        logging::warning("Reaction '%s': its MESH created no spring for this pair -- every atom it names was "
+                         "already sprung, or none of them was found. The reaction is recorded and will not be "
+                         "attempted again, but nothing holds its product.",
+                         _rule.name.c_str());
 
     _addTorsions(network, electrophile, nucleophile);
     // The bonded topology just changed, so the 1-4 set derived from it is stale.
@@ -832,7 +839,7 @@ void PeptideBondFormation::_form(SpringNetwork & network, unsigned electrophile,
     network.rebuildOneFourPairs();
     const unsigned going = _markLeavingGroup(network, electrophile, bond);
     if (going > 0)
-        logging::info("Peptide bond formation: %u spring(s) of the leaving group will be drawn out and broken.",
+        logging::info("Reaction: %u spring(s) of the leaving group will be drawn out and broken.",
                       going);
 
     _bonded.insert(pairKey(electrophile, nucleophile));
@@ -848,7 +855,7 @@ void PeptideBondFormation::_form(SpringNetwork & network, unsigned electrophile,
 //
 // It does not become water: that would need a hydrogen this model has no
 // mechanism to add. It leaves as the atom it was, with its own mass and radius.
-unsigned PeptideBondFormation::_markLeavingGroup(SpringNetwork & network, unsigned electrophile, Bond & bond)
+unsigned Reaction::_markLeavingGroup(SpringNetwork & network, unsigned electrophile, Bond & bond)
 {
     if (_leaving.empty())
         return 0;
@@ -881,7 +888,7 @@ unsigned PeptideBondFormation::_markLeavingGroup(SpringNetwork & network, unsign
     if (going < 0)
         return 0;
     if (matches > 1)
-        logging::warning("Peptide bond formation: %u atoms bonded to this %s carry the same leaving-group name. "
+        logging::warning("Reaction: %u atoms bonded to this %s carry the same leaving-group name. "
                          "Taking the lowest index; name the leaving group more narrowly.",
                          matches, _electrophilename.c_str());
 
@@ -937,13 +944,13 @@ unsigned PeptideBondFormation::_markLeavingGroup(SpringNetwork & network, unsign
 // steric contact distance where the two no longer overlap, and only then let
 // go. Bond made and bond broken take the same 2000 steps, which is what makes
 // either of them integrable.
-void PeptideBondFormation::_advanceRamps(SpringNetwork & network, unsigned iteration)
+void Reaction::_advanceRamps(SpringNetwork & network, unsigned iteration)
 {
     for (Bond & bond : _bonds)
     {
         if (iteration <= bond.step)
             continue;
-        if (iteration > bond.step + _settings.ramp)
+        if (iteration > bond.step + _ramp)
         {
             if (!bond.released)
             {
@@ -951,14 +958,14 @@ void PeptideBondFormation::_advanceRamps(SpringNetwork & network, unsigned itera
                     network.releaseSpring(id);
                 bond.released = true;
                 if (!bond.leaving.empty())
-                    logging::info("Peptide bond formation: leaving group let go at step %u, %zu spring(s) broken.",
+                    logging::info("Reaction: leaving group let go at step %u, %zu spring(s) broken.",
                                   iteration, bond.leaving.size());
             }
             continue;
         }
-        if (_settings.ramp == 0)
+        if (_ramp == 0)
             continue;
-        const float t = static_cast<float>(iteration - bond.step) / static_cast<float>(_settings.ramp);
+        const float t = static_cast<float>(iteration - bond.step) / static_cast<float>(_ramp);
         for (size_t k = 0; k < bond.springs.size(); ++k)
             network.getSpring(bond.springs[k]).setEquilibrium(bond.born[k] + t * (bond.target[k] - bond.born[k]));
         for (size_t k = 0; k < bond.leaving.size(); ++k)
