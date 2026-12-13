@@ -4,6 +4,7 @@
 #include <map>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "topology/Topology.hpp"
 
@@ -51,6 +52,83 @@ extern const float HYDROGEN_BOND_STIFFNESS;
 // bond is r0 = 2.038 A with k = 1389.1 in the 0.5.k.dr^2 convention, which is
 // BioSpring's own, so the value transfers with no conversion.
 extern const float DISULFIDE_STIFFNESS;
+
+// ------------------------------------------------------------------------
+// Recensement des liaisons declarees
+// ------------------------------------------------------------------------
+//
+// Every CONECT record becomes an ordinary, permanent spring: it pulls, its
+// energy joins the spring total, and -- because every sprung pair is excluded
+// from the non-bonded terms -- its steric and Coulomb contribution leaves the
+// model. That is the intended behaviour, and it is also invisible: a file whose
+// CONECT records declare hydrogen bonds or disulfide bridges looks exactly like
+// a file declaring covalent bonds, and the resulting springs all carry the
+// uniform -stiffness. On 073's ubiquitin that silence cost 5257 kJ/mol of
+// Coulomb and 107 kJ/mol of steric energy, 58 % and 34 % of those terms.
+//
+// So the declared bonds are classified and reported. Nothing is changed by the
+// report; it only names what the input declared, and every classification is a
+// MEASUREMENT the message states, so the user can check it against the file.
+
+// The longest bond a covalent link makes, in A. AMBER's S-S is the longest at
+// 2.038 A, so this ceiling clears every covalent bond by 0.16 A while sitting
+// 0.4 A below the shortest heavy-atom hydrogen bond, which is near 2.6 A.
+extern const float COVALENT_BOND_CEILING;
+
+// The longest heavy-atom separation still called a hydrogen bond, in A. The
+// usual N/O...N/O ceiling; past it a declared bond is reported as unclassified
+// rather than guessed at.
+extern const float HYDROGEN_BOND_CEILING;
+
+// What one declared bond turned out to be.
+//
+// Disulfide wins over Covalent even though a bridge is covalent and 2.04 A long:
+// it is the more informative of the two, and it names exactly the springs
+// -static-disulfide would retune.
+enum class DeclaredBondKind
+{
+    Covalent,      // short enough to be a covalent link
+    Disulfide,     // both ends a cysteine sulfur
+    HydrogenBond,  // two of N/O/S/F, too far apart to be covalent
+    Unclassified,  // longer than a hydrogen bond: neither of the above fits
+};
+
+const char * name_of(DeclaredBondKind kind);
+
+struct DeclaredBond
+{
+    size_t index = 0;            // its position in the topology's spring collection
+    DeclaredBondKind kind = DeclaredBondKind::Unclassified;
+    double length = 0.0;         // A
+    double stiffness = 0.0;      // kJ.mol-1.A-2, as the spring carries it
+    std::string description;     // "A/ILE3:N -- A/LEU15:O"
+};
+
+struct DeclaredBondSurvey
+{
+    std::vector<DeclaredBond> bonds;
+    size_t count(DeclaredBondKind kind) const;
+};
+
+// Classifies every spring the topology currently holds. Call it while those
+// springs are still ONLY the declared ones -- before -cutoff or -rigidbody adds
+// a mesh, after which no test can tell a CONECT record from a structural
+// spring.
+DeclaredBondSurvey surveyDeclaredBonds(const topology::Topology & topology);
+
+// Surveys, then says what it found: one warning per non-covalent class, naming
+// the consequence, and the bonds themselves at info level (capped, so a
+// structure declaring thousands does not flood the log). Each bond is reported
+// with the force constant it actually carries, so a retuning that has already
+// run shows in the numbers instead of being guessed at.
+//
+// Call it AFTER retuneHydrogenBondSprings and retuneDisulfideSprings, and
+// before any mesh is added.
+void reportDeclaredBonds(const topology::Topology & topology);
+
+// How many bonds reportDeclaredBonds names one by one before summarizing the
+// rest.
+extern const size_t DECLARED_BOND_REPORT_CAP;
 
 // What a .hbond rule says about one particle: how many hydrogens it can donate
 // and how many lone pairs it can accept. That is all a declared bond needs --

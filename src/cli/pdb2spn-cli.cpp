@@ -38,6 +38,16 @@ const biospring::argparse::description_t PROGRAM_DESCRIPTION = {
     "-- they only replace -stiffness with the force constant the declared bond's",
     "chemistry calls for.",
     "",
+    "Every declared bond is then classified and listed: which are disulfide",
+    "bridges, which are hydrogen bonds, and which are neither. A hydrogen bond",
+    "or a bridge declared this way is a permanent spring -- it never breaks, its",
+    "energy counts in the spring total, and its pair leaves the steric and",
+    "Coulomb terms -- so the report names it rather than leaving it silent. The",
+    "classification is a measurement, not a guess: the length decides, and the",
+    "element comes from the mass, since a .grp has renamed the atom by then. At",
+    "run time, hbond.releasesprings hands a declared hydrogen bond to the",
+    "dynamic hydrogen-bond term instead of keeping it sprung.",
+    "",
     "When the OUTPUT is a PDB file, -pdbconect/--pdbconect adds CONECT records",
     "at the end of it to visualize the springs of the network. It governs",
     "writing only, and never whether the input's own CONECT records are read.",
@@ -138,6 +148,27 @@ int main(int argc, char ** argv)
         logging::status("Retuning declared disulfide bridges.");
         biospring::staticbond::retuneDisulfideSprings(topology, biospring::staticbond::DISULFIDE_STIFFNESS);
     }
+
+    // What the input DECLARED, named before anything else adds a spring.
+    //
+    // Unconditional: a hydrogen bond or a disulfide bridge declared by CONECT
+    // becomes an ordinary permanent spring whether or not the retuning options
+    // above were given, and the consequences -- it never breaks, its energy
+    // joins the spring total, and its pair leaves the steric and Coulomb terms
+    // -- were previously invisible. On 073's ubiquitin that silence was worth
+    // 5257 kJ/mol of Coulomb and 107 kJ/mol of steric energy.
+    //
+    // After the retuning passes, so each bond is reported with the force
+    // constant it actually ends up carrying, and before -cutoff or -rigidbody,
+    // after which no test can tell a declared bond from a structural spring.
+    //
+    // ONLY FOR A PDB INPUT. A .nc carries its whole mesh, and `-s model.nc`
+    // is a real pipeline step -- 071 writes its visualization PDB that way.
+    // Surveying there reports the mesh as if the file had declared it: on 071,
+    // 1058 rigid-body springs came out as 815 covalent, 29 hydrogen bonds and
+    // 214 unclassified, none of which the input declared.
+    if (utils::path::getExtension(args.pathTopology) != "nc")
+        biospring::staticbond::reportDeclaredBonds(topology);
 
     // Parsed here rather than inside buildSprings so the file is read once,
     // before any spring exists.
