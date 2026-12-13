@@ -204,6 +204,11 @@ class Reaction
     unsigned _dwellsteps = 0; // consecutive steps the two conditions must hold
     unsigned _ramp = 0;     // steps the targets travel over
     unsigned _repeat = 0;   // 0 = once per pair; >0 = a motor
+    // The residue each PAIR end has to belong to, empty for any. Only the two
+    // ends need it: every other label is resolved inside a pivot's residue,
+    // which already settles the question.
+    std::string _electrophileresidue;
+    std::string _nucleophileresidue;
 
     // THE WORK THE REACTION DELIVERS, armed by the reaction and not by a
     // step counter. The retired powerstroke fired on

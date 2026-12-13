@@ -16,6 +16,7 @@
 #    DWELL    <steps>
 #    FREE     <label>
 #    REPEAT   <steps>                       0 = once per pair; >0 = a motor
+#    RESIDUE  <label> <resname>             when a name alone is ambiguous
 #  POST
 #    LENGTH   <label> <label> <A>             the bond's own internal coordinates
 #    ANGLE    <label> <label> <label> <deg>

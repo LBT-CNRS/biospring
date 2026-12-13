@@ -340,3 +340,41 @@ TEST(ReactionRuleReader, ReadsTheShippedNucleotideHydrolysisTemplates)
     EXPECT_NEAR(r->internals[0].value, 1.61f, 1e-4f) << "the new P-O in A";
     EXPECT_TRUE(r->stroke.empty());
 }
+
+// A NAME IS NOT ALWAYS ENOUGH, and RESIDUE is how a template says so. Ras in
+// 1QRA carries 389 atoms called "O" -- 223 waters and 166 backbone carbonyls --
+// and exactly one water attacks its gamma phosphorus.
+TEST(ReactionRuleReader, ReadsAResidueQualifierOnALabel)
+{
+    ReactionFile file("REACTION hydrolysis\n"
+                      "PRE\n"
+                      "ATOM     PG   PG\n"
+                      "ATOM     W    O\n"
+                      "RESIDUE  W    HOH\n"
+                      "PAIR     PG   W\n"
+                      "DISTANCE 4.0\n"
+                      "POST\n"
+                      "MESH     PG   W\n");
+    io::ReactionRuleReader reader(file.path());
+    reader.read();
+
+    const io::ReactionRule * r = reader.rule("hydrolysis");
+    ASSERT_NE(r, nullptr);
+    ASSERT_EQ(r->atoms.size(), 2u);
+    EXPECT_TRUE(r->atoms[0].residue.empty()) << "a phosphorus needs no qualifier: only GTP has a PG";
+    EXPECT_EQ(r->atoms[1].residue, "HOH") << "the attacking oxygen has to be a water's";
+}
+
+TEST(ReactionRuleReader, RefusesAResidueOnALabelNoAtomDeclares)
+{
+    ReactionFile file("REACTION r\nPRE\nATOM E C\nRESIDUE W HOH\n");
+    io::ReactionRuleReader reader(file.path());
+    EXPECT_DEATH(reader.read(), "which no ATOM declares");
+}
+
+TEST(ReactionRuleReader, RefusesTwoResiduesOnOneLabel)
+{
+    ReactionFile file("REACTION r\nPRE\nATOM E O\nRESIDUE E HOH\nRESIDUE E GTP\n");
+    io::ReactionRuleReader reader(file.path());
+    EXPECT_DEATH(reader.read(), "already has a RESIDUE");
+}

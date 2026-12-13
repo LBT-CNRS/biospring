@@ -27,6 +27,11 @@ struct ReactionAtom
     std::string label;
     std::string name;
     std::string pivot; // empty when the atom is its own pivot
+    // Which residue the atom has to belong to, empty for any. A name alone is
+    // not always enough: 1QRA's Ras carries 389 atoms called "O" -- 223 waters
+    // and 166 backbone carbonyls -- and exactly one water attacks the gamma
+    // phosphorus. Set by a RESIDUE record.
+    std::string residue;
 };
 
 // Where an attack counts, for one end. Same two columns and the same lobe

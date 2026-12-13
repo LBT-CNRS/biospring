@@ -116,7 +116,7 @@ void ReactionRuleReader::_parse_line(const std::string & line, size_t line_id)
     // format exists to make impossible.
     const bool isPre = (keyword == "ATOM" || keyword == "SITE" || keyword == "PAIR" || keyword == "DISTANCE" ||
                         keyword == "WEIGHT" || keyword == "DWELL" || keyword == "FREE" ||
-                        keyword == "REPEAT");
+                        keyword == "REPEAT" || keyword == "RESIDUE");
     const bool isPost = (keyword == "LENGTH" || keyword == "ANGLE" || keyword == "TORSION" || keyword == "MESH" ||
                          keyword == "STROKE" || keyword == "ENERGY" || keyword == "SLEEP" || keyword == "RAMP");
     if (!isPre && !isPost)
@@ -204,6 +204,24 @@ void ReactionRuleReader::_parse_line(const std::string & line, size_t line_id)
     {
         expect(tokens, 2, "REPEAT <steps>", line_id);
         rule.repeat = asUnsigned(tokens[1], "REPEAT", line_id);
+    }
+    else if (keyword == "RESIDUE")
+    {
+        expect(tokens, 3, "RESIDUE <label> <resname>", line_id);
+        bool found = false;
+        for (ReactionAtom & atom : rule.atoms)
+            if (atom.label == tokens[1])
+            {
+                if (!atom.residue.empty())
+                    logging::die("ReactionRuleReader: line %d: label '%s' already has a RESIDUE",
+                                 static_cast<int>(line_id), tokens[1].c_str());
+                atom.residue = tokens[2];
+                found = true;
+                break;
+            }
+        if (!found)
+            logging::die("ReactionRuleReader: line %d: RESIDUE names label '%s', which no ATOM declares",
+                         static_cast<int>(line_id), tokens[1].c_str());
     }
     else if (keyword == "LENGTH" || keyword == "ANGLE" || keyword == "TORSION")
     {

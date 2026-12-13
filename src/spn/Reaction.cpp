@@ -262,9 +262,15 @@ void Reaction::setup(SpringNetwork & network, const configuration::ReactionSetti
     for (const io::ReactionAtom & atom : _rule.atoms)
     {
         if (atom.label == _rule.pairFirst)
+        {
             _electrophilename = atom.name;
+            _electrophileresidue = atom.residue;
+        }
         if (atom.label == _rule.pairSecond)
+        {
             _nucleophilename = atom.name;
+            _nucleophileresidue = atom.residue;
+        }
     }
 
     // The criteria come from the file now. They describe the chemistry, and a
@@ -317,11 +323,20 @@ void Reaction::setup(SpringNetwork & network, const configuration::ReactionSetti
     // whose terminus is not already used.
     _electrophiles.clear();
     _nucleophiles.clear();
+    // A NAME IS NOT ALWAYS ENOUGH. 1QRA's Ras carries 389 atoms called "O" --
+    // 223 waters and 166 backbone carbonyls -- and exactly one water attacks its
+    // gamma phosphorus. A RESIDUE record on a PAIR end narrows it; with none,
+    // every residue is accepted, which is what a cysteine sulfur wants.
+    const auto inResidue = [&](unsigned i, const std::string & want)
+    { return want.empty() || network.getParticle(i).getResName() == want; };
+
     for (unsigned i = 0; i < network.getNumberOfParticles(); ++i)
     {
-        if (_isNamed(network, i, _electrophilename) && _isFree(network, i, _nucleophilename))
+        if (_isNamed(network, i, _electrophilename) && inResidue(i, _electrophileresidue) &&
+            _isFree(network, i, _nucleophilename))
             _electrophiles.push_back(i);
-        if (_isNamed(network, i, _nucleophilename) && _isFree(network, i, _electrophilename))
+        if (_isNamed(network, i, _nucleophilename) && inResidue(i, _nucleophileresidue) &&
+            _isFree(network, i, _electrophilename))
             _nucleophiles.push_back(i);
     }
 
