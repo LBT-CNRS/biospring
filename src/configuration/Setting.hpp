@@ -778,6 +778,27 @@ class HydrogenBondSetting : public EnergySetting
     // So the floor is the default and the window is kept only to reproduce the
     // measurements that were made with it.
     bool isostericitytwosided;
+    // Whether a SPRING that pre-empts a bond this term would form is released,
+    // handing the pair to the term.
+    //
+    // The assignment refuses any pair its two atoms are sprung by, because a
+    // spring and a bond on one pair would count it twice. That leaves the
+    // spring holding a pair the term exists to form and break -- and a spring
+    // never breaks. A PDB's CONECT records declaring its hydrogen bonds produce
+    // exactly this: on 073's ubiquitin, 47 declared backbone bonds, every one
+    // of them welded shut.
+    //
+    // Releasing them was measured before this option existed, on a 70S
+    // assembled with `mergespn --cutoff 7.0` and its 1780 cross-strand springs:
+    // the spring energy moved from 40.03 to 40.07 kJ/mol -- they held nothing
+    // mechanically -- while the real base pairs held went from 16 of 49 to 48
+    // of 49. Mechanically invisible, functionally decisive.
+    //
+    // On by default, and it can only act where the term is enabled: an .msp
+    // without the dynamic hydrogen bond keeps its trajectory to the bit. Set it
+    // to 0 to keep a spring-held pair sprung, which is what every run before
+    // this option did.
+    bool releasesprings;
     // The Watson-Crick centres, measured on 8PKL over 1121 strict pairs:
     // 10.46 +/- 0.59 A and 54.9 +/- 5.6 degrees. The widths are NOT those
     // standard deviations -- they were scanned against the native, mirror and
@@ -790,12 +811,14 @@ class HydrogenBondSetting : public EnergySetting
 
     HydrogenBondSetting(const std::string & name)
         : EnergySetting(name), path(), log(), isostericity(false), isostericitytwosided(false), isostericitydistance(10.46),
-          isostericitylambda(54.9), isostericitydistancewidth(1.5), isostericitylambdawidth(18.0)
+          isostericitylambda(54.9), isostericitydistancewidth(1.5), isostericitylambdawidth(18.0),
+          releasesprings(true)
     {
         _parameterNames = {"enable",        "scale",           "cutoff",
                            "path",          "log",             "isostericity",      "isostericitytwosided",
                            "isostericitydistance",             "isostericitylambda",
-                           "isostericitydistancewidth",        "isostericitylambdawidth"};
+                           "isostericitydistancewidth",        "isostericitylambdawidth",
+                           "releasesprings"};
     }
 
     void setFromString(const std::string & param, const std::string & s) override
@@ -816,6 +839,8 @@ class HydrogenBondSetting : public EnergySetting
             _parse_number(isostericitydistancewidth, s, param);
         else if (param == "isostericitylambdawidth")
             _parse_number(isostericitylambdawidth, s, param);
+        else if (param == "releasesprings")
+            _parse_bool(releasesprings, s, param);
         else
             EnergySetting::setFromString(param, s);
     }
@@ -831,6 +856,7 @@ class HydrogenBondSetting : public EnergySetting
         _mspFormatter.print("isostericitylambda", isostericitylambda, os);
         _mspFormatter.print("isostericitydistancewidth", isostericitydistancewidth, os);
         _mspFormatter.print("isostericitylambdawidth", isostericitylambdawidth, os);
+        _mspFormatter.print("releasesprings", releasesprings, os);
     }
 };
 

@@ -519,6 +519,22 @@ every sample step. Empty writes nothing. A total energy and a bond count cannot 
 are held, and that is the only thing that settles a disagreement about pairing: a fully extended
 chain reports a perfectly healthy count made entirely of contacts between neighbouring residues.
 
+* **hbond.releasesprings = 1** *(boolean)* What happens to a **spring** that joins a pair this
+term would have bonded. The assignment refuses any sprung pair, since a spring and a bond on one
+pair would count one interaction twice -- which left the spring holding a pair the term exists to
+form and break, and a spring never breaks. A PDB whose `CONECT` records declare its hydrogen bonds
+produces exactly that: 47 of them on `073.BondedStages`, 48 base-pair bonds on `074.DNADuplex`, 9
+on `075.RNAHairpin`. With this on, each such spring is released -- it stops pulling, and its pair
+returns to the steric and Coulomb terms -- and the term takes the pair. Measured at step 200 of
+`074.DNADuplex`'s `full_dynamic_hbond.msp`, in kJ.mol-1: hydrogen bond **-102.88 -> -624.22**,
+spring 754.49 -> 764.05, electrostatic 7.67 -> 127.10, steric -2799.61 -> -2755.68, and the residue
+pairs holding **three** bonds -- a G.C pair -- went from 2 to 7. Only pairs the term would actually
+have bonded are released: the test is the Morse well's own sign, so a mesh spring shorter than the
+well's minimum, where the potential is repulsive, is left alone (`071.RigidBodyDihedralHydrogenBond`
+releases nothing at all). It can act only where `hbond.enable` and `spring.enable` are both on, so
+any other `.msp` keeps its trajectory to the bit. Set it to **0** to keep a sprung pair sprung,
+which is what every run before this option did.
+
 ### Isostericity (nucleic acids)
 
 A **reduction**, in [0, 1], on a pair of nucleotides whose base pair does not sit where a

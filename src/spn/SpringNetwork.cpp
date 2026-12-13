@@ -1864,8 +1864,15 @@ void SpringNetwork::_setupHydrogenBond()
         // Mechanically invisible, functionally decisive, and reported by
         // nothing: the spring energy looked normal and the bond count looked
         // plausible. One line here would have said it immediately.
-        if (_nsearch.hbond)
+        // isSpringEnabled, because the assignment's refusal is gated on it: with
+        // the spring term off no pair is pre-empted, so there is nothing to
+        // report and nothing to hand over.
+        if (_nsearch.hbond && isSpringEnabled())
         {
+            // The springs to hand over, collected before any of them is
+            // released: releaseSpring edits the spring-neighbour maps this walk
+            // reads, so the two passes are kept apart.
+            std::vector<unsigned> preempting;
             size_t preempted = 0;
             for (const size_t i : donor_acceptor_particles)
             {
@@ -1899,16 +1906,65 @@ void SpringNetwork::_setupHydrogenBond()
                     // needs no threshold of its own and it cannot drift from
                     // the parameters the run uses, including a named group's.
                     const HydrogenBondParameters mp = hydrogenBondParameters(i, static_cast<size_t>(j));
-                    if (_ff->computeHydrogenBondEnergy(d, mp.welldepth, mp.equilibrium, mp.width) < 0.0f)
-                        preempted++;
+                    if (_ff->computeHydrogenBondEnergy(d, mp.welldepth, mp.equilibrium, mp.width) >= 0.0f)
+                        return;
+                    preempted++;
+
+                    const auto springs = p.getSpringNeighbors();
+                    const auto held = springs.find(static_cast<unsigned>(q.getId()));
+                    if (held != springs.end() && held->second != nullptr)
+                        preempting.push_back(held->second->getId());
                 });
             }
-            if (preempted)
+
+            if (preempted && !_config.hbond.releasesprings)
                 logging::warning("%zu donor/acceptor pair(s) within the hydrogen bond cutoff are joined by a "
                                  "SPRING, so the term will decline them -- a spring and a bond on one pair "
                                  "would count it twice. If this network was assembled with a cutoff, that "
-                                 "cutoff is welding the pairs the term is meant to form.",
+                                 "cutoff is welding the pairs the term is meant to form. hbond.releasesprings "
+                                 "is 0, so they are left sprung.",
                                  preempted);
+            else if (preempted)
+            {
+                // Hand the pair to the term. releaseSpring zeroes the stiffness
+                // AND drops the spring-neighbour link, which is what the
+                // assignment tests, so the pair becomes a candidate on the very
+                // first step. It also returns the pair to the steric and
+                // Coulomb terms, which a sprung pair leaves -- the two are one
+                // decision, and this is the side of it a hydrogen bond belongs
+                // on, since the term's own well was calibrated beside them.
+                for (const unsigned id : preempting)
+                    releaseSpring(id);
+
+                // A pair two springs hold stays excluded, by design: the second
+                // spring is still a declared bond, and releaseSpring keeps the
+                // exclusion for exactly that case. Counting what remains makes
+                // the difference visible instead of leaving the first number to
+                // be read as a promise.
+                size_t stillheld = 0;
+                for (const unsigned id : preempting)
+                {
+                    const Spring & spring = _springs[id];
+                    const unsigned a = static_cast<unsigned>(spring.getParticle1().getId());
+                    const unsigned b = static_cast<unsigned>(spring.getParticle2().getId());
+                    if (_particles[a].isInSpringNeighbors(b))
+                        stillheld++;
+                }
+
+                logging::warning("%zu donor/acceptor pair(s) within the hydrogen bond cutoff were joined by a "
+                                 "SPRING, which would have counted one interaction twice. %zu spring(s) "
+                                 "released to the dynamic term; %zu pair(s) stay excluded because a second "
+                                 "spring still holds them. Set hbond.releasesprings to 0 to keep them sprung.",
+                                 preempted, preempting.size() - stillheld, stillheld);
+
+                // The 1-4 perception reads the spring mesh. A released
+                // hydrogen-bond spring is far too long to be perceived as a
+                // covalent bond, so the set is expected to come back identical;
+                // rebuilding costs one setup pass and removes the need to trust
+                // that argument.
+                if (isScale14Enabled())
+                    rebuildOneFourPairs();
+            }
         }
     }
 }
