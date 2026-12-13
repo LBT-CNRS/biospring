@@ -44,6 +44,13 @@ inline float biospring_hbond_energy(float distance, float welldepth, float equil
 /// -356.31. With the cone sites on, -832.10 of -1378.99 against -546.89 held,
 /// now reported as +53.00 and -493.89.
 ///
+/// THE CONE SITES ARE NOT A SETTING. They were removed in 0c354b6, their only
+/// model-level validation refuted, so the two conditions above are the record of
+/// what this shift was measured against and not two states the code can be put
+/// in. A run today is the "cone sites off" one; the +53.00 and -493.89 quoted
+/// just above are the cone-on condition after the shift, and no current build
+/// reproduces them.
+///
 /// Reported energy only. No force changes, and no trajectory.
 /// @return Energy in kJ.mol-1: 0 at equilibrium, growing as r falls.
 inline float biospring_hbond_core_repulsion_energy(float distance, float welldepth, float equilibrium,

@@ -9,14 +9,25 @@ AMBER's own bond stiffness, creating none". That is the earliest commit on the
 rigid-body line carrying both features this force field needs:
 `parse_residue_field` in the reduce rule reader, which arrived at `68290b8`
 and makes `:NTER`/`:CTER` rules possible, and the `STIFFNESS` record in the
-bonded reader, which arrives here. It stops before the sixteen
-hydrogen-bond-cone, desolvation and power-stroke commits that follow, none of
-which this work needs.
+bonded reader, which arrives here. It stops before the sixteen commits that
+follow -- the RNA base mesh, an OpenCL queue fix, the hydrogen bond work and
+the power stroke -- none of which this work needs.
 
-`feature/rigidbody-dihedral-dynamicbond` (tip `0b2ef7b`) is the OLDEST point
-of that same line, 39 commits back, and neither feature exists there: a
-`:NTER` rule would be filed under the literal residue name `"VAL:NTER"` and
-`STIFFNESS` would be rejected as an unknown entry type.
+Those sixteen were merged on 2026-12-13, so `69c277c` is now an ANCESTOR of
+`feature/rigidbody-dihedral-dynamicbond`, 44 commits back from its tip, and
+this force field runs on the branch as it stands -- both features it needs are
+there. Three of the hydrogen-bond attempts in that range (the cone sites, the
+explicit donor hydrogen and the desolvation cost) were withdrawn before the
+merge, each refuted by its own measurement, so nothing of them is in the code
+either; what the range does carry, for the hydrogen bond, is the core
+repulsion's energy measured from the cutoff its force stops at, which changes
+no trajectory.
+
+What this force field will NOT run on is anything before `68290b8` for
+`parse_residue_field` or before `69c277c` for `STIFFNESS`: there a `:NTER`
+rule is filed under the literal residue name `"VAL:NTER"` and `STIFFNESS` is
+rejected as an unknown entry type. That was the state of the branch tip when
+this was written, `0b2ef7b`, now 67 commits back.
 
 ## Files
 
