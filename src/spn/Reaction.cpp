@@ -423,9 +423,12 @@ void Reaction::setup(SpringNetwork & network, const configuration::ReactionSetti
 // the particle's own residue.
 void Reaction::_resolveSites(const SpringNetwork & network)
 {
-    std::map<std::string, std::string> nameof;
+    std::map<std::string, std::string> nameof, residueof;
     for (const io::ReactionAtom & atom : _rule.atoms)
+    {
         nameof[atom.label] = atom.name;
+        residueof[atom.label] = atom.residue;
+    }
 
     _sites.assign(network.getNumberOfParticles(), Site());
     unsigned resolved = 0, missing = 0;
@@ -437,10 +440,20 @@ void Reaction::_resolveSites(const SpringNetwork & network)
         const auto ante = nameof.find(declared.antecedent);
         if (ante == nameof.end())
             continue;
+        // THE RESIDUE QUALIFIER APPLIES HERE TOO, and it did not. The candidate
+        // enumeration honoured it while this walk did not, so on Ras in 1QRA a
+        // SITE declared for a water's oxygen was offered to all 389 atoms called
+        // "O" -- the 223 waters AND the 166 backbone carbonyls -- and the 166
+        // that have no water's hydrogen to point at were reported as sites
+        // "naming an atom absent from their residue". A warning about 166 atoms
+        // the template never meant teaches a reader to ignore the warning.
+        const std::string & wantresidue = residueof[declared.label];
 
         for (unsigned i = 0; i < network.getNumberOfParticles(); ++i)
         {
             if (!_isNamed(network, i, own->second))
+                continue;
+            if (!wantresidue.empty() && network.getParticle(i).getResName() != wantresidue)
                 continue;
             const int a1 = _atomInResidue(network, _residueof[i], ante->second);
             if (a1 < 0)
