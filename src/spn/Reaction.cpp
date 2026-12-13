@@ -276,7 +276,7 @@ void Reaction::setup(SpringNetwork & network, const configuration::ReactionSetti
     _repeat = _rule.repeat;
 
     _hastranslation = false;
-    // peptidebond.naming is now only for a topology built before the reduction
+    // reaction.naming is now only for a topology built before the reduction
     // recorded what it renamed. A current one needs nothing: the name before
     // the renaming is in the .nc, put there by the only code that had the .grp.
     if (!settings.naming.empty())
@@ -329,40 +329,51 @@ void Reaction::setup(SpringNetwork & network, const configuration::ReactionSetti
                   _electrophilename.c_str(), _nucleophiles.size(), _nucleophilename.c_str(), settings.path.c_str(),
                   settings.group.c_str());
     if (_electrophiles.empty() || _nucleophiles.empty())
-        logging::warning("Reaction: one of the two candidate sets is empty, so no bond can ever form. "
-                      "Check peptidebond.bond against the atom names this network actually carries.");
+        logging::warning("Reaction '%s': one of the two candidate sets is empty, so nothing can ever react. Check "
+                         "the PAIR record's two ATOM names against the names this network actually carries -- a "
+                         "name resolves against the name carried and then the name carried before a .grp renamed "
+                         "it, and ONLY A NETWORK WRITTEN STRAIGHT TO .nc HAS THE SECOND. A topology built through "
+                         "an ASCII .cdl and ncgen has no 'originalnames' variable, so a template in plain PDB "
+                         "names matches nothing there.",
+                         _rule.name.c_str());
 
-    // Without a site the angular factor is 1 and the only condition left is the
-    // distance -- which would bond a nucleophile arriving edge-on, through the
-    // sp2 plane, where it cannot reach the pi* at all. Said out loud because a
-    // run configured that way does not fail: it bonds MORE readily.
-    // BOTH ends are reported, because the factor is applied per end and a
-    // missing site on either one removes it. The electrophile additionally
-    // needs its two FACES -- a nucleophile arriving edge-on, through the sp2
-    // plane, cannot reach the pi* at all -- so only that end requires lobes.
-    unsigned sited = 0, pointed = 0;
-    for (unsigned i : _electrophiles)
+    // ONLY WHEN A WEIGHT IS ASKED FOR. The warning exists because a missing site
+    // makes the angular factor be SKIPPED, and a factor that can only reduce a
+    // score, skipped, passes the end -- so an omission loosens the criterion
+    // instead of failing. With WEIGHT 0 there is no criterion to loosen: a
+    // disulfide bridge is gated on its distance alone and wants no site at all,
+    // and warning about it would be noise that teaches a reader to ignore the
+    // warning that matters.
+    //
+    // BOTH ends are reported, because the factor is applied per end. The
+    // electrophile additionally needs its two FACES where it is attacked on one
+    // -- a nucleophile arriving edge-on through an sp2 plane cannot reach the
+    // pi* at all -- so only that end is asked for lobes.
+    if (_weight > 0.0f)
     {
-        const Site s = _siteInputs(network, i);
-        if (s.antecedent >= 0 && s.mode != Particle::HBOND_LOBES_NONE)
-            ++sited;
+        unsigned sited = 0, pointed = 0;
+        for (unsigned i : _electrophiles)
+        {
+            const Site s = _siteInputs(network, i);
+            if (s.antecedent >= 0 && s.mode != Particle::HBOND_LOBES_NONE)
+                ++sited;
+        }
+        for (unsigned i : _nucleophiles)
+            if (_siteInputs(network, i).antecedent >= 0)
+                ++pointed;
+        if (sited < _electrophiles.size())
+            logging::warning("Reaction '%s': %zu of %zu %s atoms carry no out-of-plane lobe site, so for those the "
+                             "approach angle cannot be evaluated and WEIGHT %.2f is inert -- the factor is SKIPPED, "
+                             "which makes the reaction fire MORE readily, not less. Give that end a SITE with a "
+                             "plane, as 'SITE <label> <antecedent> ^<plane>:<angle>'.",
+                             _rule.name.c_str(), _electrophiles.size() - sited, _electrophiles.size(),
+                             _electrophilename.c_str(), static_cast<double>(_weight));
+        if (pointed < _nucleophiles.size())
+            logging::warning("Reaction '%s': %zu of %zu %s atoms have no direction, so for those the approach angle "
+                             "at that end is not judged either. Give it a SITE, as 'SITE <label> <antecedent>'.",
+                             _rule.name.c_str(), _nucleophiles.size() - pointed, _nucleophiles.size(),
+                             _nucleophilename.c_str());
     }
-    for (unsigned i : _nucleophiles)
-        if (_siteInputs(network, i).antecedent >= 0)
-            ++pointed;
-    const char * where = _hassites ? "in peptidebond.sites" : "in a .psite file named by peptidebond.sites";
-    if (sited < _electrophiles.size())
-        logging::warning("Reaction: %zu of %zu %s atoms carry no out-of-plane lobe site, so for those "
-                         "the Burgi-Dunitz condition cannot be evaluated and peptidebond.weight is inert -- the "
-                         "factor is SKIPPED, which makes a bond form more readily, not less. Declare them %s as "
-                         "'<res> %s O ^CA:75'.",
-                         _electrophiles.size() - sited, _electrophiles.size(), _electrophilename.c_str(), where,
-                         _electrophilename.c_str());
-    if (pointed < _nucleophiles.size())
-        logging::warning("Reaction: %zu of %zu %s atoms have no direction, so for those the attack "
-                         "angle at the NITROGEN is not judged either. Declare them %s as '<res> %s CA'.",
-                         _nucleophiles.size() - pointed, _nucleophiles.size(), _nucleophilename.c_str(), where,
-                         _nucleophilename.c_str());
 
     _leaving = _rule.sleep;
 
@@ -540,11 +551,14 @@ void Reaction::_learnTorsionPattern(const SpringNetwork & network)
         }
     }
     if (_torsionpattern.empty())
-        logging::warning("Reaction: this network carries no torsion across an existing %s-%s bond, so "
-                         "there is no pattern to copy and a new bond's omega will be FREE -- the fifteen springs "
-                         "resist a 15 degree twist with 0.24 kJ/mol. Build the network with -bondedinteraction and "
-                         "-dihedralbackbone, on a structure that already contains one such bond.",
-                         _electrophilename.c_str(), _nucleophilename.c_str());
+        logging::warning("Reaction '%s': this network carries no torsion across an existing %s-%s bond, so there "
+                         "is no pattern to copy and a new bond's TORSION will be free. It matters only where the "
+                         "product's MESH is meant to hold a dihedral: a peptide plane's fifteen springs resist a 15 "
+                         "degree twist with 0.24 kJ/mol, so its omega needs the torsion term, while a two-atom "
+                         "product has no dihedral to hold and nothing here applies. Where it does matter, build the "
+                         "network with -bondedinteraction and -dihedralbackbone, on a structure that already "
+                         "contains one such bond.",
+                         _rule.name.c_str(), _electrophilename.c_str(), _nucleophilename.c_str());
     else
         logging::info("Reaction: %zu torsion pattern(s) learned from this network's own %s-%s "
                       "torsions. A new bond gets those whose two outer atoms both exist in the pair of residues "
@@ -819,7 +833,8 @@ void Reaction::_form(SpringNetwork & network, unsigned electrophile, unsigned nu
         }
     }
 
-    logging::info("Peptide bond formed at step %u between %s %u%s and %s %u%s: %zu springs.", iteration,
+    logging::info("Reaction '%s' fired at step %u between %s %u%s and %s %u%s: %zu spring(s).", _rule.name.c_str(),
+                  iteration,
                   network.getParticle(electrophile).getResName().c_str(),
                   network.getParticle(electrophile).getResId(),
                   network.getParticle(electrophile).getChainName().c_str(),
