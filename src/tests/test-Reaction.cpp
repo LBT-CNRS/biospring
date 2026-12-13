@@ -49,7 +49,8 @@ class ReactionFile
     // one case that cares proves the FILE decides the attack geometry and not
     // whatever the particles were tagged with.
     void write(unsigned dwell = 1, unsigned ramp = 0, const std::string & sleep = "", float distance = 3.2f,
-               float weight = 0.5f, const std::string & site = "SITE     E    EO    ^ECA:75")
+               float weight = 0.5f, const std::string & site = "SITE     E    EO    ^ECA:75",
+               const std::string & stroke = "", double energy = 0.0)
     {
         std::ofstream out(_path);
         out << "REACTION peptide_bond\n"
@@ -63,6 +64,10 @@ class ReactionFile
             << "ATOM     N    N\n"
             << "ATOM     NH   H     N\n"
             << "ATOM     NCA  CA    N\n"
+            // Declared and deliberately NOT in the MESH below: the mesh springs
+            // every pair of its own labels, so a STROKE naming two of them always
+            // finds a spring the mesh has just made.
+            << "ATOM     OXT  OXT   E\n"
             << site << "\n"
             << "SITE     N    NCA\n"
             << "PAIR     E    N\n"
@@ -79,6 +84,10 @@ class ReactionFile
             << "MESH     E    EO    ECA   N     NH    NCA\n";
         if (!sleep.empty())
             out << "SLEEP    " << sleep << "\n";
+        if (!stroke.empty())
+            out << stroke << "\n";
+        if (energy != 0.0)
+            out << "ENERGY   " << energy << "\n";
         out << "RAMP     " << ramp << "\n";
         out.close();
     }
@@ -675,6 +684,151 @@ TEST(PeptideBond, TakesItsAttackSiteFromItsOwnFileAndNotFromTheParticle)
             << "the file declares an in-plane site, so an out-of-plane approach must be refused even though the "
                "particle is tagged for one";
     }
+}
+
+// ============================================================================
+// THE STROKE: the work the reaction delivers
+// ============================================================================
+//
+// What the retired powerstroke did, armed by the reaction instead of by a step
+// counter. The fixture's ECA-E spring is used throughout: ca1 sits at
+// (-0.6725, 1.3687, 0) and C at the origin, so it is 1.5250 A long at
+// k = 650 kJ.mol-1.A-2 -- the geometry the arithmetic below is checked against
+// by hand.
+namespace
+{
+const char * const SITE_FACE = "SITE     E    EO    ^ECA:75";
+const char * const STROKE_ECA_E = "STROKE   ECA  E     2.00";
+const float STROKE_LENGTH = 1.5250f;   // A
+const float STROKE_STIFFNESS = 650.0f; // kJ.mol-1.A-2
+
+// The spring the stroke moves, by id.
+unsigned strokeSpring(spn::SpringNetwork & network, const Pair & idx)
+{
+    const auto neighbours = network.getParticle(idx.ca1).getSpringNeighbors();
+    const auto held = neighbours.find(idx.c);
+    return (held == neighbours.end() || held->second == nullptr) ? 0u : held->second->getId();
+}
+} // namespace
+
+// THE WHOLE POINT OF THE CHANGE. The stroke fires because the reaction did, not
+// at a step number. Out of range, no bond forms and nothing is armed -- where
+// powerstroke.step fired regardless, into a network whose chemistry had not
+// happened.
+TEST(PeptideBond, ArmsNoStrokeWhenTheReactionDoesNotFire)
+{
+    ReactionFile rules;
+    spn::SpringNetwork network;
+    configuration::Configuration config;
+    build(network, config, rules, 6.0f, false, 1, 0, 5, false, SITE_FACE);
+    rules.write(1, 0, "", 3.2f, 0.5f, SITE_FACE, STROKE_ECA_E, 10.0);
+    network.setup(config);
+    network.run();
+
+    ASSERT_EQ(network.getReaction().getNumberOfBonds(), 0u) << "the fixture was meant to put it out of range";
+    EXPECT_EQ(network.getReaction().getArmedEnergy(), 0.0) << "a stroke fired without its reaction";
+}
+
+// And when it does fire, the declared energy is what lands -- computed from
+// where the atoms are, not asserted.
+TEST(PeptideBond, ScalesTheStrokeToTheDeclaredEnergy)
+{
+    ReactionFile rules;
+    spn::SpringNetwork network;
+    configuration::Configuration config;
+    const double ENERGY = 10.0; // kJ/mol
+    build(network, config, rules, 2.9f, false, 1, 0, 2);
+    rules.write(1, 0, "", 3.2f, 0.5f, SITE_FACE, STROKE_ECA_E, ENERGY);
+    network.setup(config);
+    network.run();
+
+    ASSERT_EQ(network.getReaction().getNumberOfBonds(), 1u);
+    EXPECT_NEAR(network.getReaction().getArmedEnergy(), ENERGY, 0.05)
+        << "declaring one ATP has to make the arithmetic LAND on it";
+}
+
+// THE ARITHMETIC, BY HAND. One spring of known stiffness displaced to carry E
+// moves by sqrt(2E/k): 2 x 10 / 650 = 0.03077 A^2, so 0.1754 A. Checked against
+// the equilibrium the arming actually set, so a sign error or a factor of two in
+// the scaling cannot hide behind a plausible-looking energy.
+TEST(PeptideBond, TheStrokeDisplacementIsTheSquareRootOfTwoEOverK)
+{
+    ReactionFile rules;
+    spn::SpringNetwork network;
+    configuration::Configuration config;
+    const double ENERGY = 10.0;
+    const Pair idx = build(network, config, rules, 2.9f, false, 1, 0, 2);
+    rules.write(1, 0, "", 3.2f, 0.5f, SITE_FACE, STROKE_ECA_E, ENERGY);
+    network.setup(config);
+
+    const unsigned id = strokeSpring(network, idx);
+    const float before = network.getSpring(id).getEquilibrium();
+    EXPECT_NEAR(before, STROKE_LENGTH, 1e-3f) << "the fixture's geometry moved; the arithmetic assumes it";
+
+    network.run();
+    ASSERT_EQ(network.getReaction().getNumberOfBonds(), 1u);
+
+    const float after = network.getSpring(id).getEquilibrium();
+    const float expected = std::sqrt(2.0f * static_cast<float>(ENERGY) / STROKE_STIFFNESS);
+    EXPECT_NEAR(std::fabs(after - before), expected, 3e-3f)
+        << "armed " << network.getReaction().getArmedEnergy() << " kJ/mol, equilibrium " << before << " -> " << after;
+}
+
+// With no declared energy the file is taken as it is: the target IS the declared
+// rest length, and the energy that implies is REPORTED rather than chosen.
+TEST(PeptideBond, ArmsTheEnergyTheGeometryGivesWhenNoneIsDeclared)
+{
+    ReactionFile rules;
+    spn::SpringNetwork network;
+    configuration::Configuration config;
+    const Pair idx = build(network, config, rules, 2.9f, false, 1, 0, 2);
+    rules.write(1, 0, "", 3.2f, 0.5f, SITE_FACE, STROKE_ECA_E);
+    network.setup(config);
+    network.run();
+
+    ASSERT_EQ(network.getReaction().getNumberOfBonds(), 1u);
+    EXPECT_NEAR(network.getSpring(strokeSpring(network, idx)).getEquilibrium(), 2.00f, 1e-3f)
+        << "the target is the declared rest length when nothing scales it";
+    // 1/2 k (1.5250 - 2.00)^2 = 0.5 x 650 x 0.22563 = 73.3 kJ/mol.
+    EXPECT_NEAR(network.getReaction().getArmedEnergy(), 73.3, 0.5);
+}
+
+// The ramp walks the stroke as it walks the bond's own springs: a step change on
+// the force shakes the network, which is why RAMP exists.
+TEST(PeptideBond, TheRampWalksTheStrokesRestLength)
+{
+    ReactionFile rules;
+    spn::SpringNetwork network;
+    configuration::Configuration config;
+    const unsigned RAMP = 40;
+    const Pair idx = build(network, config, rules, 2.9f, false, 1, RAMP, RAMP / 2);
+    rules.write(1, RAMP, "", 3.2f, 0.5f, SITE_FACE, STROKE_ECA_E);
+    network.setup(config);
+    network.run();
+
+    ASSERT_EQ(network.getReaction().getNumberOfBonds(), 1u);
+    const float midway = network.getSpring(strokeSpring(network, idx)).getEquilibrium();
+    EXPECT_GT(midway, STROKE_LENGTH) << "halfway through the ramp the equilibrium had not moved at all";
+    EXPECT_LT(midway, 2.00f) << "halfway through the ramp it was already at its target";
+}
+
+// A stroke MOVES a spring; it does not make one. A file written against another
+// network has to say so rather than arm nothing and report success.
+TEST(PeptideBond, SaysSoWhenAStrokeNamesAPairThatCarriesNoSpring)
+{
+    ReactionFile rules;
+    spn::SpringNetwork network;
+    configuration::Configuration config;
+    build(network, config, rules, 2.9f, false, 1, 0, 2);
+    // OXT is declared but not meshed, and sits in the electrophile's residue
+    // while NCA sits in the nucleophile's -- the fixture ties nothing across, and
+    // the mesh does not reach OXT.
+    rules.write(1, 0, "", 3.2f, 0.5f, SITE_FACE, "STROKE   OXT  NCA   3.00");
+    network.setup(config);
+    network.run();
+
+    ASSERT_EQ(network.getReaction().getNumberOfBonds(), 1u) << "the bond itself must still form";
+    EXPECT_EQ(network.getReaction().getArmedEnergy(), 0.0) << "nothing should have been armed";
 }
 
 #ifdef OPENCL_SUPPORT

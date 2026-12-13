@@ -570,67 +570,58 @@ measurement (54.9 +/- 5.6 deg).
 mirror and non-canonical populations at once, and came out wider, so that a real pair keeps 84 %
 of its well while its mirror keeps 4.7 %.
 
-Peptide Bond Formation
-----------------------
+Reaction
+--------
 
-The **second** stage of making a covalent bond during a run: once two residues have been held in
-the attack conformation long enough, the spring topology is REWRITTEN so the new bond exists and
-cannot come undone. The first stage -- bringing the nucleophile onto the electrophile -- is the
-hydrogen-bond term above with an out-of-plane lobe site, and nothing here duplicates it. What
-this adds is the irreversible part, which no potential well can express: a bond that has formed
-is a different molecule, not a deeper minimum of the same one.
+A chemical step and the mechanical work it delivers, declared together in a `.react` file.
+Replaces `peptidebond` and `powerstroke`, which were two halves of one thing: the reaction fired
+on geometry -- a distance, an angular weight at both ends, a dwell -- while the stroke that would
+have converted its energy fired on a STEP NUMBER, and the two never spoke.
 
-* **peptidebond.enable = 0** *(boolean)* Enable the topology rewrite. Off, and with no rules
-path: forming a covalent bond is never something an `.msp` should start doing because it was
-upgraded.
-* **peptidebond.path = ""** *(string)* The `.rbody` the network was built from. The new springs
-are created by the SAME rule that would have created them had the bond been there from the start,
-so the product is the model's own peptide and not a special case. Required: with `enable` on and
-this empty, setup dies.
-* **peptidebond.group = PSI** *(string)* Which rule describes the new bond -- the suffix after the
-residue code, so `PSI` picks up `A_PSI`, `R_PSI`, ...: {CA, C, O, +N, +H, +CA}, the peptide plane
-ahead of a residue.
-* **peptidebond.bond = C:N** *(string)* Which PAIR inside that group is the bond being made, as
-`<electrophile>:<nucleophile>`. The rule itself cannot say: it is six atoms sprung pairwise, with
-no distinguished pair among the fifteen.
-* **peptidebond.stiffness = 650** *(kJ.mol-1.A-2, float)* What the new springs get.
-* **peptidebond.distance = 3.2** *(Angstroms, float)* Below this the nucleophile counts as
-attacking.
-* **peptidebond.weight = 0.5** *(dimensionless, 0..1, float)* The angular factor both ends must
-reach together.
-* **peptidebond.dwell = 200** *(steps, integer)* How many CONSECUTIVE steps both conditions must
-hold. The gate is a duration, not an instant: one step too far apart, or one step past the angle,
-erases the count. The frame block on standard output reports the two extrema it watches --
-closest approach against `distance`, best weight against `weight` -- and they are not necessarily
-the same pair.
-* **peptidebond.ramp = 2000** *(steps, integer)* Over how many steps the new springs are drawn
-from the length they were BORN at -- the attack distance, so no energy appears out of nothing --
-to the length an ideal trans peptide plane gives them. `0` leaves them where they were born, which
-is a 2.9 A "peptide bond".
-* **peptidebond.leaving = ""** *(string)* The names an atom may have to be the LEAVING GROUP,
-space-separated (e.g. `OXT O3'`), empty by default. It is looked for among the atoms BONDED to the
-electrophile, wherever they live, and what breaks is every spring between it and the
-electrophile's residue.
+Everything that describes the chemistry is in the file, so only numerics are left here. The file
+carries two templates: `PRE` declares the atoms, their attack sites, the approach that is measured
+and the criteria; `POST` declares the product's internal coordinates, which springs it makes, what
+leaves, and the work it delivers. A record offered to the wrong template is a read error, and so
+is a `PAIR` end with no `SITE` whenever a `WEIGHT` is asked for -- the `.psite` this replaces
+SKIPPED its angular factor when a site was absent, and a factor that can only reduce a score,
+skipped, passes the end: a table missing one line made that residue's bonds form **more** readily
+than a declared one, and said nothing.
 
-  That one rule covers both chemistries. A free acid's OXT is inside that residue, so all its
-springs go and it departs whole -- the water that leaves. An aminoacyl-tRNA's O3' belongs to the
-tRNA, so only the ester C-O goes and the oxygen stays on its ribose: the peptide transfers to the
-other tRNA and this one is left deacylated, which is peptidyl transfer. Breaking is both ways --
-a spring is also what keeps a pair out of the steric and Coulomb terms, so what pushes the group
-away afterwards is ordinary sterics.
-* **peptidebond.sites = ""** *(string)* The `.psite` file saying WHERE a carbonyl carbon may be
-attacked from: its antecedent, and the plane that splits its two faces. Its own file and its own
-reader on purpose -- a reactive site is not a hydrogen bond, and filing it in the `.hbond` table
-meant either file could silently overwrite the other's direction on an atom both named. Empty
-falls back to whatever the `.hbond` table tagged, which is what every configuration written
-before this setting existed relies on.
-* **peptidebond.naming = ""** *(string)* The `.grp` the network was REDUCED with, when it was.
-`amber.grp` renames every atom per residue -- C becomes AC for alanine, RC for arginine -- so on a
-reduced network the names in `bond` and in the `.rbody` rules find nothing without it. Same table
-and same purpose as `pdb2spn --rigidbody`'s own naming translation.
-* **peptidebond.log = ""** *(string)* Parsed, printed in the configuration dump, and **read by
+Shipped templates live in `data/reducerules/`: `ProteinPeptideBond.react` and
+`NucleotideHydrolysis.react`, the latter covering ATP and GTP at once because a label resolves on
+the atom name and both carry `PA`, `PB`, `PG` and `O1A`..`O3G`.
+
+* **reaction.enable = 0** *(boolean)* Enable the term. Off, and with no path: forming a covalent
+bond is never something an `.msp` should start doing because it was left on.
+* **reaction.path = ""** *(string)* The `.react` file. Its grammar is documented in the shipped
+templates' own headers, which is the one place it is written down.
+* **reaction.group = ""** *(string)* Which reaction in that file, by the name its `REACTION`
+record gives. A file may carry several; a run fires one.
+* **reaction.stiffness = 650** *(kJ.mol-1.A-2, float)* What the new springs get. Here and not in
+the file because it pairs with the global spring stiffness and the timestep, not with the
+chemistry.
+* **reaction.naming = ""** *(string)* The `.grp` the network was REDUCED with, for a topology
+built before the reduction recorded what it renamed. A current one needs nothing: the name before
+the renaming is in the `.nc`, put there by the only code that had the `.grp`.
+* **reaction.log = ""** *(string)* Parsed, printed in the configuration dump, and **read by
 nothing** -- like `spring.cutoff` above. The per-step view of the gate goes to the standard-output
 frame block instead.
+
+  **The product's geometry is three numbers, not fifteen.** Six points have fifteen pairwise
+distances, enough to fix them up to a reflection, so a table of fifteen determines omega -- and the
+first version of the peptide bond used one, from a fully idealised trans plane. It came out 17.3
+degrees from trans with the six atoms 0.195 A off coplanar, because six of those pairs are internal
+to one residue, already sprung, and keep whatever length the structure gave them. `POST` therefore
+declares only `LENGTH`, the `ANGLE`s and the `TORSION`, and the mesh is BUILT from them.
+
+  **Which is why `ENERGY` requires a `STROKE`.** It scales every target toward the length its
+spring actually has, by one factor sqrt(ENERGY / raw); on a mesh that is exactly the operation
+above. `STROKE` springs already exist and carry no realisability condition, so they are where a
+declared energy may land -- and a stroke is only worth its energy on a mode soft enough to yield.
+Measured on one VirB2 subunit, nine springs across a 44-77/78-112 hinge: 50.00 kJ/mol armed closed
+it by 0.0007 A, the fold's effective stiffness there being 1.4e6 kJ.mol-1.A-2. 50 kJ/mol over
+2.65 A is 18.9 kJ.mol-1.A-1, so the mode has to be softer than 7 kJ.mol-1.A-2, measured BEFORE.
+
 
 Implicit Membrane (IMPALA)
 -----------------

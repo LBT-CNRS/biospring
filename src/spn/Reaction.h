@@ -1,6 +1,7 @@
 #ifndef __SPN_PEPTIDEBOND_H__
 #define __SPN_PEPTIDEBOND_H__
 
+#include <map>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -62,6 +63,13 @@ class Reaction
         std::vector<unsigned> leaving;
         std::vector<float> leavingborn;
         std::vector<float> leavingtarget;
+        // The STROKE: springs that already existed, whose equilibrium this
+        // firing moves. Where the work the reaction delivers is put. Separate
+        // from `springs` because ENERGY may scale these and must never scale a
+        // mesh, whose rest lengths are built from the internal coordinates.
+        std::vector<unsigned> stroke;
+        std::vector<float> strokeborn;
+        std::vector<float> stroketarget;
         bool released = false;
     };
 
@@ -141,6 +149,8 @@ class Reaction
     unsigned _markLeavingGroup(SpringNetwork & network, unsigned electrophile, Bond & bond);
 
     void _form(SpringNetwork & network, unsigned electrophile, unsigned nucleophile, unsigned iteration);
+    void _armStroke(SpringNetwork & network, Bond & bond, unsigned electrophile, unsigned nucleophile,
+                    const std::map<std::string, const io::ReactionAtom *> & atomof);
     void _advanceRamps(SpringNetwork & network, unsigned iteration);
 
     // The reactive sites this term reads for itself, from peptidebond.sites.
@@ -199,10 +209,7 @@ class Reaction
     // step counter. The retired powerstroke fired on
     // "iteration == powerstroke.step" while the bond it was meant to serve
     // fired on geometry, and the two never spoke.
-    std::vector<unsigned> _strokespring; // index in the network
-    std::vector<float> _strokeborn;      // A, where the current ramp started
-    std::vector<float> _strokeaim;       // A, where it is going
-    double _armed = 0.0;                 // kJ/mol the last arming put in
+    double _armed = 0.0; // kJ/mol the last arming put in
 
     // Particles grouped by residue, in topology order, and the residue each
     // particle belongs to. Both are fixed for the run.

@@ -833,6 +833,8 @@ void Reaction::_form(SpringNetwork & network, unsigned electrophile, unsigned nu
                          "attempted again, but nothing holds its product.",
                          _rule.name.c_str());
 
+    _armStroke(network, bond, electrophile, nucleophile, atomof);
+
     _addTorsions(network, electrophile, nucleophile);
     // The bonded topology just changed, so the 1-4 set derived from it is stale.
     // A no-op unless scale14.enable is set.
@@ -944,6 +946,104 @@ unsigned Reaction::_markLeavingGroup(SpringNetwork & network, unsigned electroph
 // steric contact distance where the two no longer overlap, and only then let
 // go. Bond made and bond broken take the same 2000 steps, which is what makes
 // either of them integrable.
+// THE WORK THE REACTION DELIVERS, armed by the reaction itself.
+//
+// A STROKE names springs that ALREADY EXIST and moves their equilibrium; it
+// creates none. That is the whole mechanism: in a spring network the only place
+// energy can live is a spring's extension, and pdb2spn builds every spring AT
+// its rest length -- measured, 3.07e-06 kJ/mol over 1203388 springs at step 0 --
+// so BREAKING one releases exactly nothing. What a motor does is move the
+// equilibrium conformation, and the network falls into it.
+//
+// ENERGY MAY SCALE THESE AND NEVER A MESH. Scaling the targets toward the
+// lengths the springs actually have scales the energy as the SQUARE, so the
+// factor is a square root; on a mesh that same operation makes its pairwise
+// distances unrealisable by any arrangement of its atoms -- measured once at
+// 17.3 degrees off trans, the six atoms 0.195 A off coplanar. A stroke's springs
+// carry no such condition.
+//
+// AND IT IS ARITHMETIC, NOT AN ASSERTION. The sum is computed from where the
+// atoms are and printed. Declaring one ATP is declaring 50 kJ/mol and seeing the
+// engine print 50.00.
+void Reaction::_armStroke(SpringNetwork & network, Bond & bond, unsigned electrophile, unsigned nucleophile,
+                          const std::map<std::string, const io::ReactionAtom *> & atomof)
+{
+    _armed = 0.0;
+    if (_rule.stroke.empty())
+        return;
+
+    const unsigned own = _residueof[electrophile];
+    const unsigned next = _residueof[nucleophile];
+    const auto resolve = [&](const std::string & label) -> int
+    {
+        const auto entry = atomof.find(label);
+        if (entry == atomof.end())
+            return -1;
+        const io::ReactionAtom & atom = *entry->second;
+        const bool plus = (label == _rule.pairSecond) || (atom.pivot == _rule.pairSecond);
+        return _atomInResidue(network, plus ? next : own, atom.name);
+    };
+
+    // Collected before anything moves, so the energy is measured against ONE
+    // geometry and not against a conformation the first targets already changed.
+    std::vector<unsigned> id;
+    std::vector<float> aim;
+    double raw = 0.0;
+    for (const io::ReactionStroke & declared : _rule.stroke)
+    {
+        const int a = resolve(declared.first);
+        const int b = resolve(declared.second);
+        if (a < 0 || b < 0)
+        {
+            logging::warning("Reaction '%s': STROKE %s %s -- one of the two is absent from this pair's residues, so "
+                             "that spring is not armed.",
+                             _rule.name.c_str(), declared.first.c_str(), declared.second.c_str());
+            continue;
+        }
+        const auto neighbours = network.getParticle(static_cast<unsigned>(a)).getSpringNeighbors();
+        const auto held = neighbours.find(static_cast<unsigned>(b));
+        if (held == neighbours.end() || held->second == nullptr)
+        {
+            // A stroke MOVES a spring; it does not make one. Said rather than
+            // silently skipped, because a file written against another network
+            // would otherwise arm nothing and report success.
+            logging::warning("Reaction '%s': STROKE %s %s names a pair that carries no spring, so there is no "
+                             "equilibrium to move.",
+                             _rule.name.c_str(), declared.first.c_str(), declared.second.c_str());
+            continue;
+        }
+        const Spring & spring = *held->second;
+        id.push_back(spring.getId());
+        aim.push_back(declared.rest);
+        const double d = static_cast<double>(spring.getLength()) - static_cast<double>(declared.rest);
+        raw += 0.5 * static_cast<double>(spring.getStiffness()) * d * d;
+    }
+    if (id.empty())
+        return;
+
+    double lambda = 1.0;
+    if (_rule.energy > 0.0 && raw > 1e-12)
+        lambda = std::sqrt(_rule.energy / raw);
+
+    for (size_t k = 0; k < id.size(); ++k)
+    {
+        Spring & spring = network.getSpring(id[k]);
+        const double now = static_cast<double>(spring.getLength());
+        const double target = now + lambda * (static_cast<double>(aim[k]) - now);
+        bond.stroke.push_back(id[k]);
+        bond.strokeborn.push_back(spring.getEquilibrium());
+        bond.stroketarget.push_back(static_cast<float>(target));
+        const double d = now - target;
+        _armed += 0.5 * static_cast<double>(spring.getStiffness()) * d * d;
+        // Nothing moves until the ramp does, unless there is no ramp.
+        if (_ramp == 0)
+            spring.setEquilibrium(static_cast<float>(target));
+    }
+
+    logging::info("Reaction '%s': stroke armed on %zu spring(s), %.2f kJ.mol-1%s.", _rule.name.c_str(),
+                  bond.stroke.size(), _armed, _rule.energy > 0.0 ? ", scaled to the declared energy" : "");
+}
+
 void Reaction::_advanceRamps(SpringNetwork & network, unsigned iteration)
 {
     for (Bond & bond : _bonds)
@@ -971,6 +1071,9 @@ void Reaction::_advanceRamps(SpringNetwork & network, unsigned iteration)
         for (size_t k = 0; k < bond.leaving.size(); ++k)
             network.getSpring(bond.leaving[k])
                 .setEquilibrium(bond.leavingborn[k] + t * (bond.leavingtarget[k] - bond.leavingborn[k]));
+        for (size_t k = 0; k < bond.stroke.size(); ++k)
+            network.getSpring(bond.stroke[k])
+                .setEquilibrium(bond.strokeborn[k] + t * (bond.stroketarget[k] - bond.strokeborn[k]));
     }
 }
 
