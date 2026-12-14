@@ -236,11 +236,65 @@ TEST(ReactionRuleReader, RefusesAReactionThatMeasuresNoApproach)
 // coordinates, and scaling them makes its pairwise distances unrealisable by
 // any arrangement of its atoms -- measured once at 17.3 degrees off trans, with
 // the six atoms 0.195 A off coplanar.
-TEST(ReactionRuleReader, RefusesAnEnergyWithNoStrokeToPutItIn)
+// ENERGY is what the reaction RELEASES, delivered as strain, so a negative one
+// is a different statement entirely: an uphill reaction with nothing to give.
+TEST(ReactionRuleReader, RefusesANegativeEnergy)
 {
-    ReactionFile file(std::string(COMPLETE) + "ENERGY -92.9\n");
+    ReactionFile file(std::string(COMPLETE) + "STROKE ECA NCA 4.20\nENERGY -92.9\n");
     io::ReactionRuleReader reader(file.path());
-    EXPECT_DEATH(reader.read(), "no STROKE to put it in");
+    EXPECT_DEATH(reader.read(), "cannot be negative");
+}
+
+TEST(ReactionRuleReader, RefusesAnEnergyWithNothingToPutItIn)
+{
+    // A five-atom MESH is not somewhere an energy can land: its rest lengths are
+    // built from the internal coordinates and scaling them makes its pairwise
+    // distances unrealisable. With no STROKE and no BOND either, there is
+    // nowhere left.
+    ReactionFile file(std::string(COMPLETE) + "ENERGY 92.9\n");
+    io::ReactionRuleReader reader(file.path());
+    EXPECT_DEATH(reader.read(), "nothing to put it in");
+}
+
+// A BOND is somewhere it CAN land: the spring is born at the product's rest
+// length holding the declared energy, and releases it as it pulls.
+TEST(ReactionRuleReader, AcceptsAnEnergyOnABond)
+{
+    ReactionFile file(std::string(COMPLETE) + "BOND NCA EO 0.98\nENERGY 30.5\n");
+    io::ReactionRuleReader reader(file.path());
+    reader.read();
+
+    const io::ReactionRule & r = reader.rules()[0];
+    ASSERT_EQ(r.bonds.size(), 1u);
+    EXPECT_NEAR(r.energy, 30.5, 1e-9);
+    EXPECT_TRUE(r.stroke.empty()) << "no stroke is needed to receive an energy any more";
+}
+
+// And so is a two-atom MESH with a LENGTH over that same pair, which is what a
+// hydrolysis declares.
+TEST(ReactionRuleReader, AcceptsAnEnergyOnATwoAtomMeshWithALength)
+{
+    ReactionFile file("REACTION hydrolysis\nPRE\n"
+                      "ATOM     PG    PG\n"
+                      "ATOM     O3B   O3B   PG\n"
+                      "ATOM     W     O\n"
+                      "SITE     PG    O3B\n"
+                      "PAIR     PG    W\n"
+                      "DISTANCE 4.2\n"
+                      "WEIGHT   0.80\n"
+                      "DWELL    10\n"
+                      "FREEROTOR W\n"
+                      "POST\n"
+                      "LENGTH   PG    W     1.61\n"
+                      "MESH     PG    W\n"
+                      "ENERGY   30.5\n"
+                      "RAMP     200\n");
+    io::ReactionRuleReader reader(file.path());
+    reader.read();
+
+    const io::ReactionRule & r = reader.rules()[0];
+    EXPECT_NEAR(r.energy, 30.5, 1e-9);
+    EXPECT_EQ(r.mesh.size(), 2u);
 }
 
 // And accepts it when there IS one, which is the whole point of the separation.
@@ -298,8 +352,11 @@ TEST(ReactionRuleReader, ReadsTheShippedPeptideBondTemplates)
     EXPECT_EQ(r->atoms.size(), 7u) << "the peptide plane's six atoms, and the oxygen the proton leaves for";
     EXPECT_EQ(r->mesh.size(), 6u);
     EXPECT_EQ(r->internals.size(), 4u) << "C-N, two angles and omega: the bond's own coordinates and nothing else";
-    EXPECT_TRUE(r->stroke.empty()) << "this reaction delivers what its product geometry stores";
-    EXPECT_EQ(r->energy, 0.0);
+    EXPECT_TRUE(r->stroke.empty()) << "the energy goes into the bond this makes, not into springs that exist";
+    // The RIBOSOMAL transfer, which is what this template is: the ester it
+    // leaves behind drives it. -29 kJ/mol for the aminoacyl-tRNA ester against
+    // +10 for the peptide bond itself leaves about -19.
+    EXPECT_NEAR(r->energy, 19.0, 1e-9) << "the transfer's free energy, without which nothing accounts for the work";
 
     // ONE SITE, NOT TWO. The gate is the carbonyl's Burgi-Dunitz face and
     // nothing else: 'SITE N NCA' took one antecedent where an amine nitrogen has

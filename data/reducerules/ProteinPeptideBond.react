@@ -175,4 +175,18 @@ BOND     NH    OXT   0.96
 #1.4e6 kJ.mol-1.A-2. 50 kJ/mol over 2.65 A is 18.9 kJ.mol-1.A-1, so the mode has
 #to be softer than 7 kJ.mol-1.A-2 -- measured BEFORE, not after.
 
+#THE FREE ENERGY THIS TRANSFER RELEASES. Not the peptide bond's: forming one
+#from two FREE amino acids is uphill, +8 to +16 kJ/mol, and has nothing to give.
+#What drives it is the ester this template leaves behind -- SLEEP names O3', an
+#aminoacyl-tRNA's ester oxygen -- whose hydrolysis is about -29 kJ/mol. The
+#transfer is the difference, roughly -19 kJ/mol, and that difference is two
+#literature values subtracted and not a measured number.
+#
+#Declared here because this template is the RIBOSOMAL transfer, which has a
+#leaving group. A condensation of two free termini is the other reaction, it is
+#endergonic, and a template for it declares no ENERGY at all -- its bond is
+#closed by the geometric ramp, whose cost the engine reports instead of
+#pretending the chemistry paid for it.
+ENERGY   19.0
+
 RAMP     200

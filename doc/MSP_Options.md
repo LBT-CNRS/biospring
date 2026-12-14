@@ -614,13 +614,56 @@ degrees from trans with the six atoms 0.195 A off coplanar, because six of those
 to one residue, already sprung, and keep whatever length the structure gave them. `POST` therefore
 declares only `LENGTH`, the `ANGLE`s and the `TORSION`, and the mesh is BUILT from them.
 
-  **Which is why `ENERGY` requires a `STROKE`.** It scales every target toward the length its
-spring actually has, by one factor sqrt(ENERGY / raw); on a mesh that is exactly the operation
-above. `STROKE` springs already exist and carry no realisability condition, so they are where a
-declared energy may land -- and a stroke is only worth its energy on a mode soft enough to yield.
-Measured on one VirB2 subunit, nine springs across a 44-77/78-112 hinge: 50.00 kJ/mol armed closed
-it by 0.0007 A, the fold's effective stiffness there being 1.4e6 kJ.mol-1.A-2. 50 kJ/mol over
-2.65 A is 18.9 kJ.mol-1.A-1, so the mode has to be softer than 7 kJ.mol-1.A-2, measured BEFORE.
+  **`ENERGY` is where the chemistry gets its energy, and without it nothing accounts for the
+work.** A reaction in this engine converts energy only by changing the potential's parameters:
+mechanical energy lives in the potential's own terms and nowhere else. Left to itself, the ramp
+that draws a new bond's REST LENGTH from where the atoms are to where the product wants them is an
+external agent with no budget. Measured on 1QRA against a `reaction.enable = 0` control sampled
+every step, pulling the attacking oxygen from 3.98 A to 1.61 A at 650 kJ.mol-1.A-2 put **+1906
+kJ/mol** of strain and **+1446 kJ/mol** of heat into the protein by step 200, while the chemistry
+itself -- seven charges rewritten -- was worth **-2.43 kJ/mol**. A reaction that consumes energy
+and heats the system cannot be used to watch chemical energy become mechanical, and anything that
+moves afterwards was moved by the ramp.
+
+  So a declared `ENERGY` changes how a new bond is made. It is born AT the product's rest length,
+with the stiffness that makes the strain it holds there equal the declared number:
+
+      k = ENERGY / sum over the drawn springs of 0.5 * (born - target)^2
+
+and nothing touches it again while it does its work. The spring releases exactly the declared
+energy as it pulls -- mechanical work, from one parameter set fixed at the firing step. Measured:
+`ENERGY 30.5` gives +30.47 kJ/mol of spring energy on the step after firing, against the same
+control. It is soft on purpose (7.68 kJ.mol-1.A-2 for 092, a few tens of pN) and is stiffened to
+`reaction.stiffness` only once the atoms have ARRIVED within 0.1 A of the product length, where
+the change costs at most 3 kJ/mol. Applying it on a clock instead, to a spring still 4.9 A out,
+is 7800 kJ/mol in one step: measured, the run reached 2.3e12 kJ/mol ninety steps later.
+
+  **A bond the declared energy cannot close stays open, and the engine says by how much.** This is
+the honest outcome and it is a result about the reaction, not a failure: 30.5 kJ/mol spread over
+the 2.37 A an attacking oxygen has to travel buys 7.68 kJ.mol-1.A-2, which does not move it
+against a network built as a rigid cage from one structure. Forcing it would be the ramp again.
+
+  `ENERGY` is the energy the reaction RELEASES, so it is positive and a negative one is refused:
+a condensation of two free amino acids is +8 to +16 kJ/mol uphill and has nothing to give. Such a
+reaction declares no `ENERGY`, its bond is closed by the geometric ramp, and the warning that
+prints says the work is unaccounted.
+
+  **`ENERGY` never scales a `MESH`.** It scales a `STROKE`'s targets toward the length each spring
+actually has, by one factor sqrt(ENERGY / raw); on a mesh that is exactly the operation above, and
+it makes the pairwise distances unrealisable by any arrangement of its atoms. A `STROKE`'s springs
+already exist and carry no realisability condition. A reaction spends its energy ONCE: where a
+`STROKE` is declared it takes it, and the bonds are then made the old way. A stroke is only worth
+its energy on a mode soft enough to yield -- measured on one VirB2 subunit, nine springs across a
+44-77/78-112 hinge, 50.00 kJ/mol armed closed it by 0.0007 A, the fold's effective stiffness there
+being 1.4e6 kJ.mol-1.A-2. 50 kJ/mol over 2.65 A is 18.9 kJ.mol-1.A-1, so the mode has to be softer
+than 7 kJ.mol-1.A-2, measured BEFORE.
+
+  **The engine prints the budget and the control is what separates it.** Every firing reports the
+surface gap one step later, the budget term by term over the ramp, and how much of the travel a
+stroke asked for actually happened. The gap carries one step of the network's own drift -- tens of
+kJ/mol on a structure that has not equilibrated -- so the examples run a second time with
+`reaction.enable = 0` and subtract term by term. Up to the step the reaction fires the two
+trajectories are identical to 0.00 kJ/mol, which is what makes the subtraction exact.
 
 
 Implicit Membrane (IMPALA)

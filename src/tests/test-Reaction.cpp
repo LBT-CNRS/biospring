@@ -51,7 +51,7 @@ class ReactionFile
     // whatever the particles were tagged with.
     void write(unsigned dwell = 1, unsigned ramp = 0, const std::string & sleep = "", float distance = 3.2f,
                float weight = 0.5f, const std::string & site = "SITE     E    EO    ^ECA:75",
-               const std::string & stroke = "", double energy = 0.0)
+               const std::string & stroke = "", double energy = 0.0, const std::string & bond = "")
     {
         std::ofstream out(_path);
         out << "REACTION peptide_bond\n"
@@ -87,6 +87,8 @@ class ReactionFile
             out << "SLEEP    " << sleep << "\n";
         if (!stroke.empty())
             out << stroke << "\n";
+        if (!bond.empty())
+            out << bond << "\n";
         if (energy != 0.0)
             out << "ENERGY   " << energy << "\n";
         out << "RAMP     " << ramp << "\n";
@@ -471,6 +473,51 @@ TEST(PeptideBond, BreaksTheEsterAndLeavesTheOxygenOnItsRibose)
 // Making it non-zero would take a term that is NOT harmonic at its minimum: a
 // Morse well on the new bond, whose depth stays in the energy once the atoms
 // have relaxed. See the memory note peptide-bond-has-no-free-energy.
+// AND WITH AN ENERGY DECLARED IT DOES NOT COME BACK, which is the change of
+// model the test above said would have to be deliberate.
+//
+// A declared ENERGY makes the new bond's spring be born AT the product's rest
+// length, with the stiffness that puts exactly that much strain in it there:
+//
+//     k = ENERGY / sum( 0.5 * (born - target)^2 )
+//
+// so the potential rises by the declared number on the step the bond forms, and
+// the spring spends it pulling the atoms together. That is the whole mechanism
+// by which a reaction in this engine does mechanical work, and the one number
+// it must get right is this one.
+//
+// Measured on 1QRA's hydrolysis against a reaction.enable = 0 control, sampled
+// every step: +30.47 kJ/mol of spring energy at the step after firing, for
+// ENERGY 30.5 declared.
+TEST(PeptideBond, ADeclaredEnergyIsDeliveredAsStrainInTheNewBond)
+{
+    const double DECLARED = 30.5;
+    ReactionFile rules;
+    spn::SpringNetwork network;
+    configuration::Configuration config;
+    build(network, config, rules, 2.9f, false, 1, 200, 1, true);
+    // The ENERGY needs somewhere to land that is not the mesh: a BOND does, and
+    // OXT is declared for exactly this.
+    rules.write(1, 200, "", 3.2f, 0.5f, "SITE     E    EO    ^ECA:75", "", DECLARED, "BOND     NH   OXT   0.96");
+    config.sim.nbsteps = 1;
+    network.setup(config);
+
+    float before = 0.0f;
+    float after = 0.0f;
+    for (unsigned step = 0; step <= 3; ++step)
+    {
+        if (network.getReaction().getNumberOfBonds() == 0)
+            before = network.getSpringEnergy();
+        network.computeStep();
+        if (network.getReaction().getNumberOfBonds() == 1 && after == 0.0f)
+            after = network.getSpringEnergy();
+    }
+    ASSERT_EQ(network.getReaction().getNumberOfBonds(), 1u) << "the bond never formed, so there is nothing to weigh";
+    EXPECT_NEAR(after - before, static_cast<float>(DECLARED), 0.5f)
+        << "the declared energy is not what the new bond was born holding: " << (after - before)
+        << " kJ/mol against " << DECLARED << " declared";
+}
+
 TEST(PeptideBond, FormingABondCostsAndReturnsTheSameEnergy)
 {
     ReactionFile rules;

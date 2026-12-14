@@ -44,6 +44,23 @@ class SpringNetwork;
 class Reaction
 {
   public:
+    // THE POTENTIAL'S TERMS, read off the network. A reaction converts energy
+    // only by changing the potential, so the conversion IS the difference
+    // between two of these -- taken once before the parameters change and once
+    // after the ramp has finished moving them. Nothing else in this engine
+    // measures it, and without the measurement "the reaction delivers work" is
+    // an assertion.
+    struct Budget
+    {
+        float spring = 0.0f;
+        float coulomb = 0.0f;
+        float steric = 0.0f;
+        float hbond = 0.0f;
+        float dihedral = 0.0f;
+        float kinetic = 0.0f;
+        float potential() const { return spring + coulomb + steric + hbond + dihedral; }
+    };
+
     // One bond that has been made. Kept for the ramp, for the log, and because
     // the pair must never be considered again.
     struct Bond
@@ -70,7 +87,18 @@ class Reaction
         std::vector<unsigned> stroke;
         std::vector<float> strokeborn;
         std::vector<float> stroketarget;
+        // The length each stroke spring HAD when it was armed, so the motion it
+        // asked for and the motion it got can be compared in angstroms.
+        std::vector<float> strokestart;
+        // The springs born carrying the reaction's declared energy: soft, at the
+        // product's rest length, and stiffened to the force field's value once
+        // they have spent it. Indices into `springs`.
+        std::vector<size_t> softened;
         bool released = false;
+        bool gapped = false;
+        // What the potential held just before this firing rewrote it, so the
+        // same terms can be read again when the ramp ends.
+        Budget before;
     };
 
     // Reads the rules and resolves the two atom names. Does nothing, and stays
@@ -163,6 +191,23 @@ class Reaction
     void _armStroke(SpringNetwork & network, Bond & bond, unsigned electrophile, unsigned nucleophile,
                     const std::map<std::string, const io::ReactionAtom *> & atomof);
     void _advanceRamps(SpringNetwork & network, unsigned iteration);
+
+    // Reads every term the network computes. Static because it asks the network
+    // nothing about the reaction.
+    static Budget _budget(const SpringNetwork & network);
+    // Prints what the firing cost and released, term by term.
+    void _reportBudget(const SpringNetwork & network, const Bond & bond, unsigned iteration) const;
+    // Prints the gap between the two surfaces at the geometry the reaction
+    // fired in: the chemical energy the switch made available, before the
+    // structure has had time to spend any of it.
+    void _reportGap(const SpringNetwork & network, const Bond & bond, unsigned iteration) const;
+    // Prints how much of the motion the stroke asked for actually happened.
+    void _reportStroke(const SpringNetwork & network, const Bond & bond) const;
+    // Puts the declared energy INTO the bonds the reaction just made, as the
+    // strain of a soft spring already resting at the product's length.
+    void _armFormation(SpringNetwork & network, Bond & bond);
+    // Gives a formed bond the force field's stiffness, once doing so is free.
+    void _stiffenArrived(SpringNetwork & network, Bond & bond, unsigned iteration);
 
     // The reactive sites this term reads for itself, from peptidebond.sites.
     //

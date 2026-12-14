@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <string>
 
 #include "IO/ReduceRuleReader.h"
 #include "IO/ReactionRuleReader.h"
@@ -934,10 +936,15 @@ void Reaction::_form(SpringNetwork & network, unsigned electrophile, unsigned nu
                          "attempted again, but nothing holds its product.",
                          _rule.name.c_str());
 
+    // Read before a single parameter changes, so what follows is measured
+    // against the potential the reactants were living in.
+    bond.before = _budget(network);
+
     _breakBonds(network, bond, electrophile, nucleophile, atomof);
     _makeBonds(network, bond, electrophile, nucleophile, atomof);
     _applyCharges(network, electrophile, nucleophile, atomof);
     _armStroke(network, bond, electrophile, nucleophile, atomof);
+    _armFormation(network, bond);
 
     _addTorsions(network, electrophile, nucleophile);
     // The bonded topology just changed, so the 1-4 set derived from it is stale.
@@ -1332,6 +1339,7 @@ void Reaction::_armStroke(SpringNetwork & network, Bond & bond, unsigned electro
         bond.stroke.push_back(id[k]);
         bond.strokeborn.push_back(spring.getEquilibrium());
         bond.stroketarget.push_back(static_cast<float>(target));
+        bond.strokestart.push_back(static_cast<float>(now));
         const double d = now - target;
         _armed += 0.5 * static_cast<double>(spring.getStiffness()) * d * d;
         // Nothing moves until the ramp does, unless there is no ramp.
@@ -1339,8 +1347,263 @@ void Reaction::_armStroke(SpringNetwork & network, Bond & bond, unsigned electro
             spring.setEquilibrium(static_cast<float>(target));
     }
 
-    logging::info("Reaction '%s': stroke armed on %zu spring(s), %.2f kJ.mol-1%s.", _rule.name.c_str(),
-                  bond.stroke.size(), _armed, _rule.energy > 0.0 ? ", scaled to the declared energy" : "");
+    double asked = 0.0;
+    for (size_t k = 0; k < bond.stroke.size(); ++k)
+        asked += std::fabs(static_cast<double>(bond.stroketarget[k]) - static_cast<double>(bond.strokestart[k]));
+    logging::info("Reaction '%s': stroke armed on %zu spring(s), %.2f kJ.mol-1%s, asking for %.3f A of travel in all.",
+                  _rule.name.c_str(), bond.stroke.size(), _armed,
+                  _rule.energy > 0.0 ? ", scaled to the declared energy" : "", asked);
+}
+
+// WHERE A REACTION'S ENERGY ACTUALLY COMES FROM, and the measurement that
+// forced this.
+//
+// Drawing a new bond's REST LENGTH from where the atoms are to where the product
+// wants them makes the ramp an external agent with no budget: measured against a
+// reaction.enable = 0 control on 1QRA, sampled every step, pulling the attacking
+// oxygen from 3.98 A to 1.61 A at 650 kJ.mol-1.A-2 put +1906 kJ/mol of strain
+// and +1446 kJ/mol of heat into the protein by step 200. The reaction CONSUMED
+// energy. Its chemistry, over the same control, was worth -2.43 kJ/mol -- the
+// Coulomb term alone, screened by a dielectric of 40, against a real dG of
+// -30.5 kJ/mol for GTP hydrolysis.
+//
+// So the bond is born AT the product's length instead, with the stiffness that
+// makes the strain it holds there equal the declared ENERGY:
+//
+//     k = ENERGY / sum( 0.5 * (born - target)^2 )
+//
+// and nothing touches it again while it does its work. The spring then releases
+// exactly the declared number as it pulls the atoms together -- mechanical work,
+// by construction, from one parameter set fixed at the firing step. For 092 that
+// is k = 10.9 kJ.mol-1.A-2 over 2.37 A: a 43 pN tug, not a hammer.
+//
+// IT IS SOFT ON PURPOSE AND IT DOES NOT STAY SOFT. A bond that holds its own
+// formation energy as harmonic strain over two angstroms cannot also have the
+// force field's stiffness -- 650 over 2.37 A is 1826 kJ/mol, sixty times the
+// chemistry. So it carries the energy first and is stiffened at the end of the
+// ramp, by which time the atoms have travelled and the change costs what the
+// remaining extension costs, which is the honest price of a product that does
+// not fit the reactant's pocket.
+void Reaction::_armFormation(SpringNetwork & network, Bond & bond)
+{
+    if (_rule.energy <= 0.0)
+    {
+        logging::warning("Reaction '%s': no ENERGY declared, so its new bonds are drawn by rest length with nothing "
+                         "accounting for the work -- measured at +1906 kJ/mol of strain on 1QRA. Whatever moves "
+                         "afterwards is the ramp's doing and not the chemistry's.",
+                         _rule.name.c_str());
+        return;
+    }
+    // A reaction spends its energy once. Where a STROKE is declared it has
+    // already taken it, and doubling it here would deliver twice the dG.
+    if (!bond.stroke.empty())
+        return;
+
+    double raw = 0.0;
+    for (size_t k = 0; k < bond.springs.size(); ++k)
+    {
+        const double d = static_cast<double>(bond.born[k]) - static_cast<double>(bond.target[k]);
+        if (std::fabs(d) < 1e-4)
+            continue;
+        bond.softened.push_back(k);
+        raw += 0.5 * d * d;
+    }
+    if (bond.softened.empty())
+    {
+        logging::warning("Reaction '%s': ENERGY %.2f kJ.mol-1 is declared but no bond it makes has anywhere to "
+                         "travel -- every new spring was born at its target -- so the energy is not delivered.",
+                         _rule.name.c_str(), _rule.energy);
+        return;
+    }
+
+    const double stiffness = _rule.energy / raw;
+    double travel = 0.0;
+    for (size_t k : bond.softened)
+    {
+        Spring & spring = network.getSpring(bond.springs[k]);
+        spring.setEquilibrium(bond.target[k]);
+        spring.setStiffness(static_cast<float>(stiffness));
+        travel += std::fabs(static_cast<double>(bond.born[k]) - static_cast<double>(bond.target[k]));
+        // Nothing left for the ramp to move: the rest length is already the
+        // product's, and it is the ATOMS that have to travel now.
+        bond.born[k] = bond.target[k];
+    }
+    logging::info("Reaction '%s': %zu bond(s) born at the product's length holding the declared %.2f kJ.mol-1, "
+                  "k = %.2f kJ.mol-1.A-2 over %.3f A of travel. They release it as they pull.",
+                  _rule.name.c_str(), bond.softened.size(), _rule.energy, stiffness, travel);
+}
+
+// A BOND IS STIFFENED WHEN IT HAS ARRIVED, NOT WHEN THE CLOCK SAYS SO.
+//
+// The spring that carries the reaction's energy is soft by construction -- 2.06
+// kJ.mol-1.A-2 on 092 -- and the force field's value is 650. Applying that in
+// one step to a spring still 4.9 A from its rest length is 7800 kJ/mol per bond
+// appearing inside one timestep: measured, 15694 kJ/mol over two bonds at step
+// 211, and the run reached 2.3e12 kJ/mol by step 300.
+//
+// So the change is made when it is free -- when the atoms have travelled to
+// within ARRIVED of the product's length, where it costs at most
+// 0.5 * 650 * ARRIVED^2 -- and a bond that never gets there stays soft and says
+// so. Which is the honest outcome: a declared dG that cannot close the bond has
+// told you something about the reaction, and forcing it would be the ramp all
+// over again.
+void Reaction::_stiffenArrived(SpringNetwork & network, Bond & bond, unsigned iteration)
+{
+    if (bond.softened.empty())
+        return;
+    const float ARRIVED = 0.10f; // A
+    std::vector<size_t> waiting;
+    for (size_t k : bond.softened)
+    {
+        Spring & spring = network.getSpring(bond.springs[k]);
+        const float gap = std::fabs(spring.getLength() - spring.getEquilibrium());
+        if (gap > ARRIVED)
+        {
+            waiting.push_back(k);
+            continue;
+        }
+        spring.setStiffness(static_cast<float>(_settings.stiffness));
+        logging::info("Reaction: a bond closed to within %.3f A of its product length at step %u and was stiffened "
+                      "to %.1f kJ.mol-1.A-2 for %.2f kJ.mol-1.",
+                      gap, iteration, _settings.stiffness,
+                      0.5 * _settings.stiffness * static_cast<double>(gap) * static_cast<double>(gap));
+    }
+    const bool shrank = waiting.size() < bond.softened.size();
+    bond.softened = waiting;
+    // Said once, when the ramp's own window has passed and the bonds are still
+    // open: the reaction's energy was not enough to make them.
+    if (!bond.softened.empty() && !shrank && iteration == bond.step + _ramp + 1)
+    {
+        for (size_t k : bond.softened)
+        {
+            const Spring & spring = network.getSpring(bond.springs[k]);
+            logging::warning("Reaction '%s': a bond is still %.3f A from the %.3f A its product declares, %u steps "
+                             "after firing. The declared ENERGY did not close it, and it stays at the stiffness "
+                             "that energy bought rather than being forced.",
+                             _rule.name.c_str(), std::fabs(spring.getLength() - spring.getEquilibrium()),
+                             spring.getEquilibrium(), _ramp);
+        }
+    }
+}
+
+Reaction::Budget Reaction::_budget(const SpringNetwork & network)
+{
+    Budget b;
+    b.spring = network.getSpringEnergy();
+    b.coulomb = network.getElectrostaticEnergy();
+    b.steric = network.getStericEnergy();
+    b.hbond = network.getHydrogenBondEnergy();
+    b.dihedral = network.getDihedralEnergy();
+    b.kinetic = network.getKineticEnergy();
+    return b;
+}
+
+// WHERE THE CHEMICAL ENERGY WENT, as arithmetic rather than as a claim.
+//
+// A reaction here converts energy by changing the potential's parameters -- a
+// charge, a rest length, a spring that is no longer there -- and by nothing
+// else. So the energy it released is the drop in the potential between the step
+// before it fired and the step the ramp finished on, term by term, and the
+// mechanical part of that is whatever the structure is still holding once the
+// heat has been taken out.
+//
+// THE KINETIC TERM UNDER-REPORTS THE HEAT, and says so. A thermostat removes
+// energy every step, so the kinetic difference across a ramp of a few hundred
+// steps is what is left AFTER the bath has had its share, not what the reaction
+// made. The potential difference is the honest half of this measurement; the
+// kinetic one is a floor.
+void Reaction::_reportBudget(const SpringNetwork & network, const Bond & bond, unsigned iteration) const
+{
+    const Budget after = _budget(network);
+    const Budget & was = bond.before;
+
+    const struct
+    {
+        const char * name;
+        float before;
+        float now;
+    } terms[] = {
+        {"spring", was.spring, after.spring},         {"coulomb", was.coulomb, after.coulomb},
+        {"steric", was.steric, after.steric},         {"hbond", was.hbond, after.hbond},
+        {"dihedral", was.dihedral, after.dihedral},
+    };
+
+    std::string detail;
+    for (const auto & t : terms)
+    {
+        const float d = t.now - t.before;
+        if (std::fabs(d) < 0.01f)
+            continue;
+        char buffer[96];
+        std::snprintf(buffer, sizeof(buffer), "%s%s %+.2f", detail.empty() ? "" : ", ", t.name, d);
+        detail += buffer;
+    }
+    if (detail.empty())
+        detail = "no term moved by as much as 0.01";
+
+    const float dpot = after.potential() - was.potential();
+    const float dkin = after.kinetic - was.kinetic;
+    logging::info("Reaction '%s': energy budget over steps %u-%u -- %s kJ.mol-1.", _rule.name.c_str(), bond.step,
+                  iteration, detail.c_str());
+    logging::info("Reaction '%s': potential %+.2f kJ.mol-1, kinetic %+.2f kJ.mol-1 (a floor: the thermostat takes "
+                  "its share every step). The reaction released %.2f kJ.mol-1 into the network.",
+                  _rule.name.c_str(), dpot, dkin, -dpot);
+}
+
+// THE GAP BETWEEN THE TWO SURFACES, at the geometry the reaction fired in.
+//
+// This is the number the budget over a ramp cannot give. A reaction switches
+// the potential's parameters; the energy that switch makes available is the
+// difference between the two potentials AT THE SAME POSITIONS, which is what a
+// single step after the firing measures -- 0.25 fs of motion, against the two
+// hundred steps a ramp takes. Over a ramp the figure is swamped: measured on
+// 1QRA's hydrolysis, the spring term alone drifted +10498 kJ/mol while the
+// network equilibrated out of its built geometry, which is forty times anything
+// the chemistry did.
+//
+// EVB calls this the vertical energy gap and calibrates it against experiment,
+// because a classical force field cannot predict it. Neither can this one. What
+// it CAN do is print it, so a template whose product parameters are worth
+// nothing says so on the step it fires.
+//
+// IT IS NOT A CLEAN VERTICAL GAP, and the number says so. The integrator moves
+// the positions once between the two readings, so one step of the network's own
+// drift is inside it -- on a structure that has not equilibrated that is tens of
+// kJ/mol in the spring term alone. Separating the two takes a CONTROL: the same
+// run with reaction.enable = 0, sampled every step, subtracted term by term.
+// The examples carry one, and the engine does not pretend to replace it.
+void Reaction::_reportGap(const SpringNetwork & network, const Bond & bond, unsigned iteration) const
+{
+    const Budget after = _budget(network);
+    const Budget & was = bond.before;
+    const float dpot = after.potential() - was.potential();
+    logging::info("Reaction '%s': surface gap one step after firing (step %u, one step of the network's own drift "
+                  "included -- subtract a reaction.enable = 0 control to separate them) -- spring %+.2f, "
+                  "coulomb %+.2f, steric %+.2f, hbond %+.2f, dihedral %+.2f, total %+.2f kJ.mol-1.",
+                  _rule.name.c_str(), iteration, after.spring - was.spring, after.coulomb - was.coulomb,
+                  after.steric - was.steric, after.hbond - was.hbond, after.dihedral - was.dihedral, dpot);
+}
+
+// HOW MUCH OF THE MOTION HAPPENED. An energy declared on a stiff mode is heat,
+// and the only way to tell the two apart is to measure the travel: 50 kJ/mol
+// armed across a VirB2 hinge closed it by 0.0007 A of the 2.65 A it asked for,
+// the mode's effective stiffness being 1.4e6 kJ.mol-1.A-2. The declared number
+// was delivered in full and did no mechanical work whatever.
+void Reaction::_reportStroke(const SpringNetwork & network, const Bond & bond) const
+{
+    if (bond.stroke.empty())
+        return;
+    double asked = 0.0;
+    double got = 0.0;
+    for (size_t k = 0; k < bond.stroke.size(); ++k)
+    {
+        const double start = static_cast<double>(bond.strokestart[k]);
+        asked += std::fabs(static_cast<double>(bond.stroketarget[k]) - start);
+        got += std::fabs(static_cast<double>(network.getSpring(bond.stroke[k]).getLength()) - start);
+    }
+    logging::info("Reaction '%s': the stroke moved %.3f A of the %.3f A it asked for (%.1f%%). What it did not move "
+                  "is heat.",
+                  _rule.name.c_str(), got, asked, asked > 1e-9 ? 100.0 * got / asked : 0.0);
 }
 
 void Reaction::_advanceRamps(SpringNetwork & network, unsigned iteration)
@@ -1349,8 +1612,14 @@ void Reaction::_advanceRamps(SpringNetwork & network, unsigned iteration)
     {
         if (iteration <= bond.step)
             continue;
+        if (!bond.gapped)
+        {
+            _reportGap(network, bond, iteration);
+            bond.gapped = true;
+        }
         if (iteration > bond.step + _ramp)
         {
+            _stiffenArrived(network, bond, iteration);
             if (!bond.released)
             {
                 for (unsigned id : bond.leaving)
@@ -1359,6 +1628,8 @@ void Reaction::_advanceRamps(SpringNetwork & network, unsigned iteration)
                 if (!bond.leaving.empty())
                     logging::info("Reaction: leaving group let go at step %u, %zu spring(s) broken.",
                                   iteration, bond.leaving.size());
+                _reportBudget(network, bond, iteration);
+                _reportStroke(network, bond);
             }
             continue;
         }

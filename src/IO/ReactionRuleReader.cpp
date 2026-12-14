@@ -405,13 +405,38 @@ void ReactionRuleReader::_validate(const ReactionRule & rule, size_t line_id) co
                          rule.name.c_str(), static_cast<double>(rule.weight), rule.pairSecond.c_str(), id);
     }
 
-    // An energy with nothing to put it in. ENERGY scales a STROKE's targets and
-    // must never scale a MESH: a mesh's rest lengths are built from the
-    // internal coordinates, and scaling them makes the pairwise distances
-    // unrealisable by any arrangement of its atoms.
-    if (rule.energy != 0.0 && rule.stroke.empty())
-        logging::die("ReactionRuleReader: reaction '%s' declares ENERGY %.2f kJ/mol but no STROKE to put it in. "
-                     "ENERGY never scales a MESH, whose rest lengths are built from the internal coordinates "
+    // AN ENERGY WITH NOTHING TO PUT IT IN. There are two places a reaction can
+    // spend it and they are mutually exclusive: a STROKE, where it scales the
+    // targets of springs that already exist, or the bonds the reaction MAKES,
+    // where it sets the stiffness a new spring is born with at the product's own
+    // rest length. The second is the one a bond-forming reaction wants -- it
+    // delivers the declared number as mechanical work and nothing external pays
+    // for it -- so a LENGTH over a two-atom MESH, or any BOND record, is enough
+    // to receive it. ENERGY still never SCALES a mesh's rest lengths: scaling
+    // them makes its pairwise distances unrealisable by any arrangement of its
+    // atoms.
+    bool receives = !rule.stroke.empty() || !rule.bonds.empty();
+    if (!receives && rule.mesh.size() == 2)
+        for (const ReactionInternal & internal : rule.internals)
+            if (internal.label.size() == 2)
+                receives = true;
+    // AN ENDERGONIC REACTION CANNOT BE DRIVEN BY THIS MECHANISM, and saying so
+    // is better than treating the sign as "no energy declared". The energy is
+    // delivered as the STRAIN a spring is born holding, and strain has no sign:
+    // a condensation of two free amino acids is +8 to +16 kJ/mol uphill and has
+    // nothing to release. Such a reaction belongs in a template with no ENERGY
+    // at all, whose bond is closed by the geometric ramp and whose cost the
+    // engine then reports.
+    if (rule.energy < 0.0)
+        logging::die("ReactionRuleReader: reaction '%s' declares ENERGY %.2f kJ/mol. ENERGY is the energy the "
+                     "reaction RELEASES and is delivered as strain, so it cannot be negative: an uphill reaction "
+                     "has nothing to give and should declare no ENERGY (before line %d)",
+                     rule.name.c_str(), rule.energy, id);
+
+    if (rule.energy != 0.0 && !receives)
+        logging::die("ReactionRuleReader: reaction '%s' declares ENERGY %.2f kJ/mol but nothing to put it in. It "
+                     "needs a STROKE, a BOND, or a LENGTH over a two-atom MESH -- something whose rest length "
+                     "differs from where the atoms start, since that difference is what carries the energy "
                      "(before line %d)",
                      rule.name.c_str(), rule.energy, id);
 
