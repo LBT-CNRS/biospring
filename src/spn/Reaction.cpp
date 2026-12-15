@@ -1622,6 +1622,30 @@ void Reaction::_advanceRamps(SpringNetwork & network, unsigned iteration)
             _stiffenArrived(network, bond, iteration);
             if (!bond.released)
             {
+                // WHAT BREAKING A BOND COSTS, which is the channel the declared
+                // ENERGY does not cover. A leaving spring's rest length is drawn
+                // OUTWARD to steric contact before its exclusion is dropped --
+                // the protection that keeps a released pair from meeting the
+                // full steric wall of its own neighbour in one step -- and the
+                // structure resists, so the draw pumps strain in. Measured on
+                // 1QRA's hydrolysis: about 400 kJ/mol, thirteen times the
+                // chemistry. Reported rather than hidden, because it is not
+                // returned: releaseSpring sets the stiffness to zero and the
+                // stored energy leaves the potential, while the force it exerted
+                // on the way has already gone into the atoms.
+                double held = 0.0;
+                for (unsigned id : bond.leaving)
+                {
+                    const Spring & spring = network.getSpring(id);
+                    const double d = static_cast<double>(spring.getLength()) -
+                                     static_cast<double>(spring.getEquilibrium());
+                    held += 0.5 * static_cast<double>(spring.getStiffness()) * d * d;
+                }
+                if (!bond.leaving.empty())
+                    logging::info("Reaction '%s': the leaving group's %zu spring(s) were holding %.2f kJ.mol-1 of "
+                                  "strain when released -- the price of drawing them out, which no declared ENERGY "
+                                  "pays for.",
+                                  _rule.name.c_str(), bond.leaving.size(), held);
                 for (unsigned id : bond.leaving)
                     network.releaseSpring(id);
                 bond.released = true;

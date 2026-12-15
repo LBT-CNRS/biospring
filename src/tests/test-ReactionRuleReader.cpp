@@ -424,22 +424,30 @@ TEST(ReactionRuleReader, ReadsTheShippedNucleotideHydrolysisTemplates)
     EXPECT_EQ(r->breaks[0].first, "PG");
     EXPECT_EQ(r->breaks[0].second, "O3B") << "the scissile bond";
     EXPECT_EQ(r->breaks[1].first, "W");
-    EXPECT_EQ(r->breaks[1].second, "WH2") << "and the proton that cannot stay on a phosphate oxygen";
+    EXPECT_EQ(r->breaks[1].second, "WH1") << "and the proton that cannot stay on a phosphate oxygen";
 
     // THE PROTON HAS TO LAND SOMEWHERE. Without this the product was an
     // aqua-phosphate, +0.4170 e heavy, and the engine computed every Coulomb
     // interaction it had from the wrong molecule.
+    // AND IT LANDS ON A GAMMA OXYGEN, not on the bridge: measured in 1QRA, H1 is
+    // 2.54 A from O1G and 4.57 A from O3B, and the substrate is its own base.
     ASSERT_EQ(r->bonds.size(), 1u);
-    EXPECT_EQ(r->bonds[0].first, "WH2");
-    EXPECT_EQ(r->bonds[0].second, "O3B") << "it becomes the diphosphate's terminal OH";
+    EXPECT_EQ(r->bonds[0].first, "WH1");
+    EXPECT_EQ(r->bonds[0].second, "O1G") << "a gamma oxygen takes it; the bridge is 4.6 A away";
     EXPECT_NEAR(r->bonds[0].length, 0.98f, 1e-4f);
+
+    // THE FREE ENERGY, the only number here from experiment and not from a
+    // structure. It is what the new bonds are born holding.
+    EXPECT_NEAR(r->energy, 30.5, 1e-9);
+    EXPECT_EQ(r->mesh.size(), 2u) << "a larger mesh keeps its born lengths and the LENGTH above is ignored";
 
     // AND A REACTION CONSERVES CHARGE. Four substitutions read from the repo's
     // own AMBER RNA table drift by +0.3249 e on their own; the residual is
     // carried by the three non-bridging gamma oxygens so the total is exact.
     ASSERT_EQ(r->charges.size(), 7u);
     EXPECT_NEAR(r->charges[0].value, -0.5246f, 1e-4f) << "the attacking oxygen is now an ester oxygen";
-    EXPECT_NEAR(r->charges[4].value, -1.1817f, 1e-4f) << "and the gamma oxygens carry what is left over";
+    EXPECT_NEAR(r->charges[4].value, -0.5246f, 1e-4f) << "O1G now carries the proton";
+    EXPECT_NEAR(r->charges[3].value, -1.1817f, 1e-4f) << "and the bare bridging oxygen what is left over";
 
     // ONE SITE: a phosphorus is attacked apically, and the water's orientation
     // is a thermal variable measured sweeping 25 to 165 degrees in a few hundred

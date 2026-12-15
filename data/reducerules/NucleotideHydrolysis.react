@@ -39,9 +39,13 @@ ATOM     O3B   O3B
 ATOM     O1G   O1G   PG
 ATOM     O2G   O2G   PG
 ATOM     O3G   O3G   PG
-ATOM     W     OW
-ATOM     WH1   HW1   W
-ATOM     WH2   HW2   W
+ATOM     W     O
+#A CRYSTALLOGRAPHIC WATER, by the names a deposit and PDBFixer give it: the
+#oxygen is plain 'O' and the protons H1 and H2. RESIDUE is what keeps it from
+#matching the 389 atoms called 'O' in a 166-residue protein.
+RESIDUE  W     HOH
+ATOM     WH1   H1    W
+ATOM     WH2   H2    W
 
 #In line with the bond that breaks, which is what an apical attack means and
 #what the crystal structures actually show.
@@ -60,7 +64,12 @@ POST
 #The new P-O, and the phosphate's own geometry around it.
 LENGTH   PG    W     1.61
 ANGLE    O1G   PG    W     109.5
-MESH     PG    O1G   O2G   O3G   W
+#TWO ATOMS. A MESH of more than two keeps every spring at the length it was BORN
+#at, so the declared LENGTH above is ignored: measured with the five atoms this
+#line used to name, the new P-O spring was born at 3.98 A and sat at 4.09 A for
+#3920 steps and the bond never formed. The gamma phosphate's own bond and angle
+#springs are already in the topology.
+MESH     PG    W
 
 #THE BOND THAT BREAKS. Not SLEEP: releasing O3B from everything it touches cut
 #it from all EIGHT of its neighbours, PB included, and left a diphosphate with
@@ -72,8 +81,13 @@ BREAK    PG    O3B
 #the diphosphate's terminal OH. BREAK plus BOND, because the MESH makes every
 #pair among its labels -- right for the group being assembled, and it would
 #spring this proton to the whole phosphate.
-BREAK    W     WH2
-BOND     WH2   O3B   0.98
+#THE PROTON GOES TO A GAMMA OXYGEN, not to the bridge. The substrate is its own
+#base. Measured in 1QRA, from the water the reaction picks: H1 is 2.54 A from
+#O1G and 4.57 A from O3B. The bridging oxygen is the wrong acceptor twice over,
+#since the BREAK above leaves it on the beta phosphorus as the diphosphate's own
+#terminal oxygen.
+BREAK    W     WH1
+BOND     WH1   O1G   0.98
 
 #THE CHARGES THE PRODUCT CARRIES.
 #
@@ -96,12 +110,20 @@ BOND     WH2   O3B   0.98
 CHARGE   W     -0.5246
 CHARGE   WH1   +0.4376
 CHARGE   WH2   +0.4376
-CHARGE   O3B   -0.5246
-CHARGE   O1G   -1.1817
+CHARGE   O3B   -1.1817
+CHARGE   O1G   -0.5246
 CHARGE   O2G   -1.1817
 CHARGE   O3G   -1.1817
 
 #Long enough that the new bond and the moved proton arrive over many steps
 #rather than inside one: 650 kJ/mol/A^2 across 1.6 A would be 830 kJ/mol
 #appearing in a single timestep.
+#THE FREE ENERGY A NUCLEOSIDE TRIPHOSPHATE HYDROLYSIS RELEASES: -30.5 kJ/mol
+#under standard conditions, nearer -50 in a cell. The new bonds are born at the
+#product's length holding it, and release it as they pull. Without it the rest
+#length is dragged there by a ramp that nothing pays for -- measured on 1QRA,
+#+1906 kJ/mol of strain and +1446 of heat, where the chemistry itself is worth
+#-11.9 kJ/mol.
+ENERGY   30.5
+
 RAMP     200
