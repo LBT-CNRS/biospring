@@ -594,9 +594,14 @@ void CommandLineArguments::parseCommandLine(int argc, const char * const argv[])
             _parser.die("-bondstiffness/--bondstiffness requires -bondedinteraction/--bondedinteraction: the "
                         "bond force constants are STIFFNESS records of the .bi.ff file");
     }
-    if (!pathsBondedInteraction.empty() && !dihedralBackbone && !dihedralSidechain && !dihedralPlanarity)
-        logging::warning("-bondedinteraction/--bondedinteraction given without -dihedral* -- "
-                         "nothing from the .bi.ff file will actually be applied.");
+    // -bondstiffness reads the file's STIFFNESS records, as the check just above
+    // says itself, so it is a second way for the .bi.ff to be applied. Without
+    // this clause the warning fired next to the reader's own report of 1375
+    // springs retuned, and contradicted it three lines later.
+    if (!pathsBondedInteraction.empty() && !dihedralBackbone && !dihedralSidechain && !dihedralPlanarity
+        && bondStiffness.empty())
+        logging::warning("-bondedinteraction/--bondedinteraction given without -dihedral* or "
+                         "-bondstiffness -- nothing from the .bi.ff file will actually be applied.");
 
     // Reduce file and force field should be provided together.
     // Dies if not the case.
