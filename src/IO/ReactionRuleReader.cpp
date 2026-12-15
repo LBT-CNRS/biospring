@@ -291,10 +291,23 @@ void ReactionRuleReader::_parse_line(const std::string & line, size_t line_id)
     }
     else if (keyword == "BREAK")
     {
-        expect(tokens, 3, "BREAK <label> <label>", line_id);
+        if (tokens.size() < 3 || tokens.size() > 4)
+            logging::die("ReactionRuleReader: line %d: BREAK expects 2 or 3 tokens, found %d -- "
+                         "BREAK <label> <label> [<dissociation energy, kJ.mol-1>]. With the third, that "
+                         "bond becomes a Morse well and breaks by being pulled; without it, the old "
+                         "mechanism draws the spring out and deletes it.",
+                         static_cast<int>(line_id), static_cast<int>(tokens.size()));
         ReactionBreak b;
         b.first = tokens[1];
         b.second = tokens[2];
+        if (tokens.size() == 4)
+        {
+            b.dissociation = static_cast<double>(asFloat(tokens[3], "BREAK", line_id));
+            if (b.dissociation <= 0.0)
+                logging::die("ReactionRuleReader: line %d: BREAK %s %s %s -- a dissociation energy is the "
+                             "depth of a well and must be positive. Leave it out to keep the old mechanism.",
+                             static_cast<int>(line_id), tokens[1].c_str(), tokens[2].c_str(), tokens[3].c_str());
+        }
         rule.breaks.push_back(b);
     }
     else if (keyword == "SLEEP")

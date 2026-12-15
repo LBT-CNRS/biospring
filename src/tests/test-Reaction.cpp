@@ -51,7 +51,8 @@ class ReactionFile
     // whatever the particles were tagged with.
     void write(unsigned dwell = 1, unsigned ramp = 0, const std::string & sleep = "", float distance = 3.2f,
                float weight = 0.5f, const std::string & site = "SITE     E    EO    ^ECA:75",
-               const std::string & stroke = "", double energy = 0.0, const std::string & bond = "")
+               const std::string & stroke = "", double energy = 0.0, const std::string & bond = "",
+               const std::string & breaks = "")
     {
         std::ofstream out(_path);
         out << "REACTION peptide_bond\n"
@@ -85,6 +86,8 @@ class ReactionFile
             << "MESH     E    EO    ECA   N     NH    NCA\n";
         if (!sleep.empty())
             out << "SLEEP    " << sleep << "\n";
+        if (!breaks.empty())
+            out << "BREAK    " << breaks << "\n";
         if (!stroke.empty())
             out << stroke << "\n";
         if (!bond.empty())
@@ -1039,3 +1042,61 @@ TEST(PeptideBond, TheDeviceKeepsItsOneFourListsAcrossTheBond)
         << gpu.getElectrostaticEnergy();
 }
 #endif // OPENCL_SUPPORT
+
+// A BREAK WITH A DISSOCIATION ENERGY DOES NOT REMOVE THE SPRING. It gives it a
+// Morse well instead: the same law at the bottom, flattening to De when
+// stretched, so the bond breaks by being PULLED. That matters because removing
+// a spring is what leaks -- the rest length has to be dragged out to steric
+// contact first, which pumps work into a structure that resists it, and the
+// deletion then throws away whatever is still stored. Measured on 1QRA's
+// hydrolysis: +1906 kJ/mol of strain in, 256.74 kJ/mol thrown away.
+//
+// The pair is checked rather than the energy, because "was it deleted" is the
+// whole difference between the two paths and it is a yes or a no.
+TEST(PeptideBond, ABreakWithADissociationEnergyBecomesAMorseWellInstead)
+{
+    ReactionFile rules;
+    spn::SpringNetwork network;
+    configuration::Configuration config;
+    const unsigned RAMP = 40;
+    const Pair idx = build(network, config, rules, 2.9f, false, 1, RAMP, RAMP + 10, true);
+    rules.write(1, RAMP, "", 3.2f, 0.5f, "SITE     E    EO    ^ECA:75", "", 0.0, "", "E    EO   73.7");
+    network.setup(config);
+
+    ASSERT_TRUE(network.getParticle(idx.c).isInSpringNeighbors(idx.o));
+    network.run();
+    ASSERT_EQ(network.getReaction().getNumberOfBonds(), 1u) << "the reaction never fired";
+
+    EXPECT_TRUE(network.getParticle(idx.c).isInSpringNeighbors(idx.o))
+        << "the spring was deleted, which is the one thing a dissociation energy is there to avoid";
+    const auto & neighbours = network.getParticle(idx.c).getSpringNeighbors();
+    const auto held = neighbours.find(idx.o);
+    ASSERT_NE(held, neighbours.end());
+    ASSERT_NE(held->second, nullptr);
+    EXPECT_TRUE(held->second->isMorse()) << "the spring survived but was never converted";
+    EXPECT_NEAR(held->second->getDissociation(), 73.7f, 1e-3f);
+    // alpha = sqrt(k / (2.De)) is what makes the converted spring carry the same
+    // curvature it had as a harmonic one, so it does not change strength at the
+    // moment of conversion.
+    EXPECT_NEAR(held->second->getMorseAlpha(),
+                std::sqrt(held->second->getStiffness() / (2.0f * 73.7f)), 1e-3f);
+}
+
+// The same rule without the third token, which is what every template written
+// before this field says: the old mechanism, and the spring goes.
+TEST(PeptideBond, ABreakWithoutADissociationEnergyStillDeletesTheSpring)
+{
+    ReactionFile rules;
+    spn::SpringNetwork network;
+    configuration::Configuration config;
+    const unsigned RAMP = 40;
+    const Pair idx = build(network, config, rules, 2.9f, false, 1, RAMP, RAMP + 10, true);
+    rules.write(1, RAMP, "", 3.2f, 0.5f, "SITE     E    EO    ^ECA:75", "", 0.0, "", "E    EO");
+    network.setup(config);
+
+    ASSERT_TRUE(network.getParticle(idx.c).isInSpringNeighbors(idx.o));
+    network.run();
+    ASSERT_EQ(network.getReaction().getNumberOfBonds(), 1u) << "the reaction never fired";
+    EXPECT_FALSE(network.getParticle(idx.c).isInSpringNeighbors(idx.o))
+        << "the old path no longer breaks the bond it was asked to break";
+}

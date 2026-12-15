@@ -61,6 +61,37 @@ void buildReleasedSpring(spn::SpringNetwork & network, configuration::Configurat
     network.setup(config);
 }
 
+// The SAME two particles and the same spring, turned into a Morse well before
+// setup so that the device's first upload carries it. De is small against this
+// spring's stiffness on purpose: alpha = sqrt(k/(2.De)) = 1.0 A-1 makes a well
+// the pair is well outside, so the Morse pulls far more weakly than the
+// harmonic law would -- which is what gives the comparison below its teeth.
+void buildMorseSpring(spn::SpringNetwork & network, configuration::Configuration & config)
+{
+    spn::Particle first;
+    first.setPosition(Vector3f(0.0f, 0.0f, 0.0f));
+    first.setMass(12.0f);
+    network.addParticle(first);
+
+    spn::Particle second;
+    second.setPosition(Vector3f(3.5f, 0.0f, 0.0f));
+    second.setMass(14.0f);
+    network.addParticle(second);
+
+    network.addSpring(0, 1, /*equilibrium=*/2.0f, /*stiffness=*/1.0f);
+    network.getSpring(0).setDissociation(0.5f);
+
+    config = configuration::defaultConfiguration();
+    config.sim.nbsteps = 1000;
+    config.sim.timestep = 0.1;
+    config.spring.enable = true;
+    config.spring.scale = 25.0;
+    config.viscosity.enable = true;
+    config.viscosity.value = 1.0;
+
+    network.setup(config);
+}
+
 float separation(const spn::SpringNetwork & network)
 {
     return (network.getParticle(1).getPosition() - network.getParticle(0).getPosition()).norm();
@@ -2412,4 +2443,57 @@ TEST(SpringNetworkOpenCL, TheOneFourFactorMatchesTheCPU)
     EXPECT_NEAR(gpu.getElectrostaticEnergy(), oncoulomb, 0.01f * scoulomb)
         << "coulomb: CPU " << oncoulomb << ", device " << gpu.getElectrostaticEnergy()
         << " (unscaled would be " << offcoulomb << ")";
+}
+
+// THE DEVICE MUST COMPUTE A MORSE WELL FOR WHOEVER THE HOST DOES. A converted
+// spring is the one case where the two backends could run different LAWS rather
+// than the same law with different rounding: the device reads a Springocl, and
+// if that struct did not carry the dissociation energy the kernel would go on
+// computing a harmonic force for a bond the host has turned into a Morse well,
+// silently and for ever. This is the same failure the released-spring test above
+// exists for, one law further down.
+TEST(SpringNetworkOpenCL, MatchesTheCPUOnAMorseSpring)
+{
+    if (!hasOpenCLDevice())
+        GTEST_SKIP() << "no OpenCL device available on this machine";
+
+    spn::SpringNetwork cpu;
+    configuration::Configuration cpuconfig;
+    buildMorseSpring(cpu, cpuconfig);
+    cpu.run();
+
+    SpringNetworkOpenCL gpu;
+    configuration::Configuration gpuconfig;
+    buildMorseSpring(gpu, gpuconfig);
+    gpu.run();
+
+    const float cpuseparation = separation(cpu);
+    const float gpuseparation = separation(gpu);
+
+    // THE TEETH: a harmonic spring of this stiffness closes the pair past 3.1 A
+    // in these 1000 steps -- the released-spring test asserts exactly that. A
+    // Morse well of De = 0.5 kJ/mol is already flattening at this separation and
+    // pulls several times more weakly, so a backend that quietly fell back to
+    // the harmonic law would land below 3.1 A and fail here. Without this the
+    // agreement below could be two backends making the same mistake.
+    spn::SpringNetwork harmonic;
+    configuration::Configuration harmonicconfig;
+    buildReleasedSpring(harmonic, harmonicconfig);
+    harmonic.run();
+    EXPECT_LT(separation(harmonic), 3.1f) << "the harmonic reference did not move";
+    EXPECT_GT(cpuseparation, separation(harmonic) + 0.1f)
+        << "the CPU closed the pair as a harmonic spring would, so the Morse branch was not taken";
+    EXPECT_GT(gpuseparation, separation(harmonic) + 0.1f)
+        << "the GPU closed the pair as a harmonic spring would: the device is still computing a harmonic "
+           "law for a bond the host turned into a Morse well";
+
+    // Both paths are float and sum in different orders, so the bar is the same
+    // as the released-spring case: the same physics, not the same bits.
+    EXPECT_NEAR(cpuseparation, gpuseparation, 5.0e-3f)
+        << "CPU and OpenCL disagree on the separation after " << cpuconfig.sim.nbsteps << " steps";
+    for (unsigned i = 0; i < cpu.getNumberOfParticles(); ++i)
+    {
+        const Vector3f delta = cpu.getParticle(i).getPosition() - gpu.getParticle(i).getPosition();
+        EXPECT_LT(delta.norm(), 5.0e-3f) << "particle " << i << " ended up elsewhere on the GPU";
+    }
 }

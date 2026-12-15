@@ -53,6 +53,13 @@ inline float biospring_hbond_energy(float distance, float welldepth, float equil
 ///
 /// Reported energy only. No force changes, and no trajectory.
 /// @return Energy in kJ.mol-1: 0 at equilibrium, growing as r falls.
+///
+/// This is the SAME expression as biospring_morse_energy in spring_shared.h,
+/// which a reaction uses to let a bond break. The two are deliberately not one
+/// function -- they differ in where their zero is, and this one reaches De(1-u)^2
+/// by a route whose floating point validated energies are booked against. See
+/// spring_shared.h for the full reason, and MorseAgreesWithTheHydrogenBondWell
+/// for the test that stops the pair from drifting apart.
 inline float biospring_hbond_core_repulsion_energy(float distance, float welldepth, float equilibrium,
                                                    float width)
 {

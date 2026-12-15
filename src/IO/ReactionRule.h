@@ -81,6 +81,20 @@ struct ReactionBreak
 {
     std::string first;
     std::string second;
+    // THE DISSOCIATION ENERGY, OPTIONAL, in kJ.mol-1. Zero -- the default, and
+    // what every template written before this field says -- keeps the old
+    // mechanism: the spring's rest length is dragged outward to steric contact
+    // and the spring is then deleted. That drags work in and throws stored
+    // energy away, both measured (see spring_shared.h).
+    //
+    // A positive value turns that spring into a Morse well instead, so the bond
+    // breaks by being pulled and neither leak happens. It is an EFFECTIVE depth,
+    // not a handbook bond energy: a real P-O is 500-600 kJ.mol-1, which at 300 K
+    // is 240 kT and would never break, while a hydrolysis is exergonic because
+    // the products are stabilised by solvation and resonance that an implicit
+    // solvent does not contain. Calibrating it is the same concession EVB makes
+    // for its off-diagonal coupling.
+    double dissociation = 0.0;
 };
 
 // ONE bond the product has that the reactants did not, by label. The MESH makes

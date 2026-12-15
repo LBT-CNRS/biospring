@@ -74,6 +74,23 @@ MESH     PG    W
 #THE BOND THAT BREAKS. Not SLEEP: releasing O3B from everything it touches cut
 #it from all EIGHT of its neighbours, PB included, and left a diphosphate with
 #no terminal oxygen at all. One named bond is one named bond.
+#
+#A THIRD TOKEN WOULD MAKE IT A MORSE WELL, in kJ.mol-1, and that is the better
+#mechanism: with two tokens the spring's rest length is dragged out to steric
+#contact and the spring is then deleted, which pumps +1906 kJ.mol-1 of strain
+#into a structure that resists it and throws away the 256.74 kJ.mol-1 still
+#stored at release -- both measured on 1QRA against a reaction.enable = 0
+#control. A Morse well is the same law at the bottom and flattens to De when
+#stretched, so the bond breaks by being PULLED, nothing is deleted, and the pair
+#stays excluded so no steric wall is met.
+#
+#It is NOT written here, and the reason is a number: De and the stiffness are
+#one choice, through alpha = sqrt(k/(2.De)), and IFF-R's band of 2.1 +/- 0.2 A-1
+#for a chemical bond makes the mesh's uniform 650 kJ.mol-1.A-2 admit a well only
+#73.7 kJ.mol-1 deep. AMBER's own constant for this bond, 3464, admits 392.7 --
+#where a real P-O belongs. So a Morse of the right depth AND width needs
+#-bondstiffness, and a template that shipped one value would be wrong for
+#whichever network it was not measured on. 092's Makefile generates both.
 BREAK    PG    O3B
 
 #AND THE PROTON THAT LEAVES. The attacking oxygen cannot keep two hydrogens and

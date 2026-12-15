@@ -82,6 +82,7 @@ endfunction()
 
 # List of modules to be tested.
 set(TEST_MODULES
+    morse
     thermostat
     logging
     measure

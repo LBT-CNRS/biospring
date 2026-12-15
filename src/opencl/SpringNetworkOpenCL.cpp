@@ -3474,6 +3474,11 @@ void SpringNetworkOpenCL::convertSpringtoSpringocl(const Spring & spin, Springoc
 	spout.id2=spin.getParticle2().getId();
 	spout.stiffness=spin.getStiffness();
 	spout.equilibrium=spin.getEquilibrium();
+	// Carried, not recomputed: Spring derives alpha once, when the dissociation
+	// energy is set, from the stiffness the spring had at that moment. Deriving
+	// it again here would be a second definition of the same number.
+	spout.dissociation=spin.getDissociation();
+	spout.morsealpha=spin.getMorseAlpha();
 	}
 // Device -> host. The reverse of computeOpenCLPositions()/Velocities().
 void SpringNetworkOpenCL::_syncParticlesFromDevice()

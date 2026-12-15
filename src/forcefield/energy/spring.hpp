@@ -31,6 +31,24 @@ inline float spring_force_module(float distance, float stiffness, float equilibr
                                          static_cast<float>(GLOBAL_SPRING_FORCE_CONVERT));
 }
 
+/// The Morse pair of the two above, for a spring a reaction has given a
+/// dissociation energy. Same units, same convention: the arithmetic is in
+/// ../shared/spring_shared.h and is not restated here.
+/// @param dissociation Well depth De, in kJ.mol-1.
+/// @param alpha Well width in A-1, from biospring_morse_alpha.
+/// @return Energy in kJ.mol-1.
+inline float morse_energy(float distance, float dissociation, float alpha, float equilibrium)
+{
+    return biospring_morse_energy(distance, dissociation, alpha, equilibrium);
+}
+
+/// @return Morse force module, in Da.A.fs-2 (see GLOBAL_SPRING_FORCE_CONVERT).
+inline float morse_force_module(float distance, float dissociation, float alpha, float equilibrium)
+{
+    return biospring_morse_force_module(distance, dissociation, alpha, equilibrium,
+                                        static_cast<float>(GLOBAL_SPRING_FORCE_CONVERT));
+}
+
 } // namespace forcefield
 } // namespace biospring
 

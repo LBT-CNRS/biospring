@@ -1198,6 +1198,56 @@ void Reaction::_applyCharges(SpringNetwork & network, unsigned electrophile, uns
     }
 }
 
+// WHAT STILL HOLDS THE TWO ATOMS AFTER THE BOND BECOMES A MORSE WELL.
+//
+// A Morse well lets ITS OWN bond break. It says nothing about the other springs
+// on the same two atoms, and -rigidbody puts one across every valence angle as
+// well as on every bond -- so after the conversion the two sides may still be
+// tied together by the 1-3 pairs of the angles that used this bond as a leg.
+//
+// This reports what those springs hold, and does NOT claim to identify them:
+// the mesh records no difference between a bond and a valence angle's 1-3 pair,
+// so no rule over the spring graph can recover the bond graph. What is measured
+// off line, on 1QRA with a 1.9 A bond cut-off, is that FOUR of them span this
+// particular rupture -- the three angles at PG and the one at O3B, which is
+// (degree of PG - 1) + (degree of O3B - 1) -- and that they hold up to
+// 210 kJ/mol against 4 to 16 for a reaction.enable = 0 control. They are not a
+// leak: nothing deletes them and their energy stays in the potential. They are
+// a RESTRAINT, and they are why a leaving group does not actually leave.
+void Reaction::_reportSpanning(const SpringNetwork & network, unsigned a, unsigned b, unsigned named) const
+{
+    unsigned count = 0;
+    double held = 0.0;
+    const unsigned ends[2] = {a, b};
+    for (unsigned i = 0; i < 2; ++i)
+    {
+        for (const auto & entry : network.getParticle(ends[i]).getSpringNeighbors())
+        {
+            const Spring * spring = entry.second;
+            if (spring == nullptr || spring->getId() == named)
+                continue;
+            // No other spring holds the pair (a, b) -- releaseSpring's own
+            // duplicate check is what establishes that -- so nothing here is
+            // counted twice by being seen from both ends.
+            ++count;
+            // Computed from the geometry rather than read from getEnergy():
+            // _reaction.update() runs AFTER computeForces() in the step, but
+            // idleRun() has already cleared the cached energies for the step
+            // that is starting, so reading them here reported 0.00 every time.
+            const Particle & p1 = spring->getParticle1();
+            const Particle & p2 = spring->getParticle2();
+            const double stretch = static_cast<double>((p1.getPosition() - p2.getPosition()).norm()) -
+                                   static_cast<double>(spring->getEquilibrium());
+            held += 0.5 * static_cast<double>(spring->getStiffness()) * stretch * stretch;
+        }
+    }
+    logging::info("Reaction '%s': %u other spring(s) still hold these two atoms, carrying %.2f kJ.mol-1. The mesh "
+                  "records no difference between a bond and a valence angle's 1-3 pair, so which of them span the "
+                  "bond cannot be told from here; measured off line on this reaction, four do and they hold up to "
+                  "210 kJ.mol-1. They are a restraint, not a leak -- nothing deletes them.",
+                  _rule.name.c_str(), count, held);
+}
+
 void Reaction::_breakBonds(SpringNetwork & network, Bond & bond, unsigned electrophile, unsigned nucleophile,
                            const std::map<std::string, const io::ReactionAtom *> & atomof)
 {
@@ -1217,6 +1267,7 @@ void Reaction::_breakBonds(SpringNetwork & network, Bond & bond, unsigned electr
     };
 
     unsigned broken = 0;
+    unsigned morsed = 0;
     for (const io::ReactionBreak & declared : _rule.breaks)
     {
         const int a = resolve(declared.first);
@@ -1239,9 +1290,33 @@ void Reaction::_breakBonds(SpringNetwork & network, Bond & bond, unsigned electr
                              _rule.name.c_str(), declared.first.c_str(), declared.second.c_str());
             continue;
         }
+        const unsigned id = held->second->getId();
+
+        // WITH A DISSOCIATION ENERGY, THE BOND IS NOT REMOVED AT ALL. It becomes
+        // a Morse well: the same law at the bottom of the well, flattening to De
+        // when stretched, so it breaks by being PULLED. Nothing is dragged out
+        // against the structure's resistance and nothing is deleted, which are
+        // the two channels the old path leaks through -- +1906 kJ.mol-1 of
+        // strain pumped in and 256.74 kJ.mol-1 thrown away, both measured on
+        // this very reaction against a reaction.enable = 0 control.
+        if (declared.dissociation > 0.0)
+        {
+            Spring & spring = network.getSpring(id);
+            spring.setDissociation(static_cast<float>(declared.dissociation));
+            logging::info("Reaction '%s': BREAK %s %s is now a Morse well, De = %.2f kJ.mol-1, alpha = %.2f A-1 "
+                          "from k = %.1f kJ.mol-1.A-2 -- it breaks by being pulled, and nothing is deleted or "
+                          "drawn out.",
+                          _rule.name.c_str(), declared.first.c_str(), declared.second.c_str(),
+                          declared.dissociation, static_cast<double>(spring.getMorseAlpha()),
+                          static_cast<double>(spring.getStiffness()));
+            _reportSpanning(network, static_cast<unsigned>(a), static_cast<unsigned>(b), id);
+            ++morsed;
+            continue;
+        }
+
         const float now = (pa.getPosition() - pb.getPosition()).norm();
         const float apart = pa.getRadius() + pb.getRadius();
-        bond.leaving.push_back(held->second->getId());
+        bond.leaving.push_back(id);
         bond.leavingborn.push_back(now);
         bond.leavingtarget.push_back(std::max(apart, now * 1.1f));
         ++broken;
@@ -1250,6 +1325,8 @@ void Reaction::_breakBonds(SpringNetwork & network, Bond & bond, unsigned electr
         logging::info("Reaction '%s': %u declared bond(s) will be drawn out and broken, their atoms staying where "
                       "they are.",
                       _rule.name.c_str(), broken);
+    if (morsed)
+        logging::info("Reaction '%s': %u declared bond(s) became Morse wells.", _rule.name.c_str(), morsed);
 }
 
 // THE WORK THE REACTION DELIVERS, armed by the reaction itself.

@@ -5,6 +5,14 @@ typedef struct{
 	unsigned id1,id2;
 	float equilibrium;
 	float stiffness;
+	// A spring a reaction has turned into a Morse well, so that its bond can
+	// break by being pulled instead of being deleted. Zero means harmonic,
+	// which is every spring unless a BREAK named a dissociation energy. Both
+	// fields are carried rather than derived on the device: alpha costs a
+	// square root and, more to the point, the host and the device must use the
+	// SAME number -- the mistake this file's shared headers exist to prevent.
+	float dissociation;
+	float morsealpha;
 	} Springocl;
 
 
@@ -457,6 +465,19 @@ __kernel void spring(const __global float4 * positions,
 
 		float3 axis = positions[springs[i].id2].xyz - here;
 		float dist = length(axis);
+		// The same branch Spring::computeForce takes on the CPU, and it has to
+		// be here or the two disagree the moment a reaction converts a spring:
+		// the device would go on computing a harmonic law for a bond the host
+		// has turned into a Morse well, silently. A handful of springs are ever
+		// converted -- two on 1QRA's hydrolysis, out of 8839 -- so this is one
+		// predictable branch, not a new law for everyone.
+		if (springs[i].dissociation > 0.0f)
+			sum += normalize(axis) * biospring_morse_force_module(dist,
+			                                                      springs[i].dissociation,
+			                                                      springs[i].morsealpha,
+			                                                      springs[i].equilibrium,
+			                                                      scale);
+		else
 		sum += normalize(axis) * biospring_spring_force_module(dist,
 		                                                      springs[i].stiffness,
 		                                                      springs[i].equilibrium,
@@ -470,6 +491,14 @@ __kernel void spring(const __global float4 * positions,
 		// on 034.VirusCA, whose spring.scale is 100. The FORCES were always
 		// right, which is why the two backends' trajectories agree: only the
 		// reported number was wrong.
+		// Same branch again, for the same reason: a converted spring's energy
+		// is its well's, not a harmonic one's, and the reported total has to be
+		// the energy of what the device actually integrates.
+		if (springs[i].dissociation > 0.0f)
+			e += 0.5f * energyscale * biospring_morse_energy(dist, springs[i].dissociation,
+			                                                 springs[i].morsealpha,
+			                                                 springs[i].equilibrium);
+		else
 		e += 0.5f * energyscale * biospring_spring_energy(dist, springs[i].stiffness, springs[i].equilibrium);
 		}
 

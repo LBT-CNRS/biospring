@@ -195,6 +195,9 @@ class Reaction
     // Reads every term the network computes. Static because it asks the network
     // nothing about the reaction.
     static Budget _budget(const SpringNetwork & network);
+    // What still holds the two atoms once a BREAK has become a Morse well; see
+    // the definition for why it reports rather than identifies.
+    void _reportSpanning(const SpringNetwork & network, unsigned a, unsigned b, unsigned named) const;
     // Prints what the firing cost and released, term by term.
     void _reportBudget(const SpringNetwork & network, const Bond & bond, unsigned iteration) const;
     // Prints the gap between the two surfaces at the geometry the reaction

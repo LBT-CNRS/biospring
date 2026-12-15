@@ -76,6 +76,14 @@ typedef struct{
 	unsigned id1,id2;
 	float equilibrium;
 	float stiffness;
+	// A spring a reaction has turned into a Morse well, so that its bond can
+	// break by being pulled instead of being deleted. Zero means harmonic,
+	// which is every spring unless a BREAK named a dissociation energy. Both
+	// fields are carried rather than derived on the device: alpha costs a
+	// square root and, more to the point, the host and the device must use the
+	// SAME number -- the mistake this file's shared headers exist to prevent.
+	float dissociation;
+	float morsealpha;
 	} Springocl;
 
 

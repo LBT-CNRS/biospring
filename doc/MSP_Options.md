@@ -638,6 +638,62 @@ control. It is soft on purpose (7.68 kJ.mol-1.A-2 for 092, a few tens of pN) and
 the change costs at most 3 kJ/mol. Applying it on a clock instead, to a spring still 4.9 A out,
 is 7800 kJ/mol in one step: measured, the run reached 2.3e12 kJ/mol ninety steps later.
 
+### Breaking a bond: `BREAK <label> <label> [<dissociation energy>]`
+
+  A harmonic spring cannot break. The further it is stretched the harder it pulls, for ever, so a
+reaction has to REMOVE one -- and removing it is what costs. Deleting a spring also drops a
+non-bonded exclusion, and the pair then meets the full steric wall of its own neighbour in one
+step; this tree has already paid that bill once, "325 K to 3.8e+18 K on the step a bond formed".
+The protection is to drag the rest length outward to steric contact FIRST, so that when the
+exclusion goes the pair is already clear of it. That is what `BREAK` with two tokens does, and it
+leaks in both halves, each measured on 1QRA's hydrolysis against a `reaction.enable = 0` control:
+
+  * **the drag does work** the declared energy never paid for. The structure resists, the ramp
+    pushes anyway, and the force it exerted on the way has already gone into the atoms: **+1906
+    kJ/mol** of strain and **+1446 kJ/mol** of heat.
+  * **the deletion destroys.** `releaseSpring` sets the stiffness to zero and whatever was still
+    stored leaves the potential: **256.74 kJ/mol** on that run.
+
+  **A third token gives that bond a dissociation energy, in kJ.mol-1, and it becomes a Morse well
+instead.** A Morse well is the harmonic law at the bottom and flattens to `De` when stretched, so
+the bond breaks by being PULLED: nothing is dragged out, nothing is deleted, and because the term
+stays in the spring list the pair stays excluded, so no wall is met either. The cost of breaking is
+bounded by `De` and declared. This is the route IFF-R takes (*Nat. Commun.* 2024), which replaces a
+harmonic force field's bond terms by Morse wells fitted to the harmonic near equilibrium and to the
+dissociation energy, with nothing else touched; it keeps the template for bond FORMATION, exactly as
+`BOND` does here.
+
+  **`De` and the stiffness are ONE choice**, through
+
+      alpha = sqrt(k / (2 * De))
+
+which is what makes the two laws share a curvature at the minimum, so a converted spring does not
+change strength at the moment of conversion. IFF-R reports `alpha = 2.1 +/- 0.2 A-1` for many
+chemical bonds, and that band is reproduced by this tree's own force constants: `De = k/(2.alpha^2)`
+lands within -22 % to +17 % of handbook bond dissociation energies on C-C, C-N, C-O, C-H, O-H and
+P-O, and the `alpha` each of those would need to land exactly is 1.86 to 2.27 A-1. So the depth
+follows from the `STIFFNESS` records a `.bi.ff` already carries, and no new table is needed for an
+ordinary bond. The consequence for a mesh at the uniform 650 kJ.mol-1.A-2 is that a well of the
+right WIDTH can only be 73.7 kJ/mol deep, where AMBER's own constant for a P-O, 3464, admits 392.7:
+**a Morse that is both the right depth and the right width needs `-bondstiffness`.**
+
+  **It is an effective depth, not a handbook bond energy, for a scissile bond.** A real P-O is
+500-600 kJ/mol, which at 300 K is 240 kT and would never break thermally -- correctly, since bonds
+break catalytically and not by agitation. A hydrolysis is exergonic by only -30.5 kJ/mol because its
+products are stabilised by solvation and resonance that an implicit solvent does not contain, so
+that difference has to be put in by hand: as an asymmetry between the well that breaks and the well
+that forms, and not as `De` itself. Calibrating it is the same concession EVB makes for its
+off-diagonal coupling, which is fitted to experiment because a classical force field cannot predict
+it.
+
+  **What a Morse well does NOT do**, and the engine reports both: it lets ITS OWN bond break and
+says nothing about the other springs on the same two atoms. `-rigidbody` puts a spring across every
+valence angle as well as every bond, so the 1-3 pairs of the angles that used the broken bond as a
+leg still tie the two sides together -- `(degree of a - 1) + (degree of b - 1)` of them, four on
+this rupture, holding up to **210 kJ/mol** against 4 to 16 for the control. They are a RESTRAINT and
+not a leak: nothing deletes them and their energy stays in the potential. They are why a leaving
+group does not actually leave.
+
   **A bond the declared energy cannot close stays open, and the engine says by how much.** This is
 the honest outcome and it is a result about the reaction, not a failure: 30.5 kJ/mol spread over
 the 2.37 A an attacking oxygen has to travel buys 7.68 kJ.mol-1.A-2, which does not move it

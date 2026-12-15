@@ -136,6 +136,20 @@ class ForceField
         return _springscale * spring_force_module(distance, stiffness, equilibrium);
     }
 
+    // The Morse pair, for a spring a reaction has given a dissociation energy.
+    // spring.scale applies to both laws alike: a Morse well IS the spring term,
+    // not a new one, so scaling one and not the other would make a converted
+    // spring change strength at the moment of conversion.
+    float computeMorseEnergy(float distance, float dissociation, float alpha, float equilibrium) const
+    {
+        return _springscale * morse_energy(distance, dissociation, alpha, equilibrium);
+    }
+
+    float computeMorseForceModule(float distance, float dissociation, float alpha, float equilibrium) const
+    {
+        return _springscale * morse_force_module(distance, dissociation, alpha, equilibrium);
+    }
+
     float computeIMPEnergy(float x, float y, float z, float surface, float transfer) const;
     Vector3f computeIMPForceVector(float x, float y, float z, float surface, float transfer) const;
 

@@ -630,3 +630,48 @@ TEST(ReactionRuleReader, RefusesABondWithNoLength)
     io::ReactionRuleReader reader(file.path());
     EXPECT_DEATH(reader.read(), "which is not a length");
 }
+
+// A BREAK's third token is a dissociation energy, in kJ.mol-1: that bond becomes
+// a Morse well and breaks by being pulled, instead of being dragged out to
+// steric contact and deleted. Two tokens keep the old mechanism, which is what
+// every template written before this field says.
+TEST(ReactionRuleReader, AcceptsADissociationEnergyOnBreak)
+{
+    ReactionFile file(std::string(COMPLETE) + "BREAK ECA NCA 392.7\n");
+    io::ReactionRuleReader reader(file.path());
+    reader.read();
+    const std::vector<io::ReactionRule> & rules = reader.rules();
+    ASSERT_EQ(rules.size(), 1u);
+    ASSERT_EQ(rules[0].breaks.size(), 1u);
+    // Float precision, because that is all the reader promises: asFloat parses
+    // it and Spring::setDissociation takes a float, exactly as ENERGY does.
+    EXPECT_FLOAT_EQ(static_cast<float>(rules[0].breaks[0].dissociation), 392.7f);
+}
+
+TEST(ReactionRuleReader, ABreakWithoutOneKeepsTheOldMechanism)
+{
+    ReactionFile file(std::string(COMPLETE) + "BREAK ECA NCA\n");
+    io::ReactionRuleReader reader(file.path());
+    reader.read();
+    ASSERT_EQ(reader.rules().size(), 1u);
+    ASSERT_EQ(reader.rules()[0].breaks.size(), 1u);
+    // Zero is the flag for "drag it out and delete it", not a zero-depth well.
+    EXPECT_DOUBLE_EQ(reader.rules()[0].breaks[0].dissociation, 0.0);
+}
+
+TEST(ReactionRuleReader, RefusesANonPositiveDissociationEnergy)
+{
+    // A well depth of zero would be indistinguishable from "no Morse", and a
+    // negative one is not a well at all. Leaving the token out is how you ask
+    // for the old mechanism, and the message says so.
+    ReactionFile file(std::string(COMPLETE) + "BREAK ECA NCA -392.7\n");
+    io::ReactionRuleReader reader(file.path());
+    EXPECT_DEATH(reader.read(), "must be positive");
+}
+
+TEST(ReactionRuleReader, RefusesAFourthTokenOnBreak)
+{
+    ReactionFile file(std::string(COMPLETE) + "BREAK ECA NCA 392.7 2.1\n");
+    io::ReactionRuleReader reader(file.path());
+    EXPECT_DEATH(reader.read(), "BREAK expects 2 or 3 tokens");
+}
