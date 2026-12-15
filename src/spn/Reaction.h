@@ -94,6 +94,25 @@ class Reaction
         // product's rest length, and stiffened to the force field's value once
         // they have spent it. Indices into `springs`.
         std::vector<size_t> softened;
+        // THE BONDS THIS FIRING TURNED INTO MORSE WELLS, with the depth each was
+        // given. Kept because COUPLE scales that depth by how far the bond being
+        // MADE still is: a bond that breaks because another one forms is what a
+        // transition state IS, and it is the one thing neither the old path nor
+        // a lone Morse well does. Measured on 1QRA: the old path breaks the bond
+        // (2.84 A) and cannot account for it, a lone Morse accounts for it and
+        // does not break it (1.68 A against 1.645 at rest).
+        std::vector<unsigned> morsed;
+        std::vector<float> morsedepth;   // kJ.mol-1, the full depth
+        // The spring whose length drives that scaling -- the bond being made --
+        // and the running total of the energy the scaling has moved, which is
+        // reported rather than hidden: scaling a well's depth is not by itself
+        // conservative, exactly as EVB's off-diagonal coupling is not derived
+        // but fitted.
+        // The atom the BREAK names on the leaving side, so PLACE knows which
+        // way the fragment departs. -1 when no BREAK resolved.
+        int leavingatom = -1;
+        int driver = -1;
+        double coupled = 0.0;            // kJ.mol-1, cumulative
         bool released = false;
         bool gapped = false;
         // What the potential held just before this firing rewrote it, so the
@@ -191,6 +210,13 @@ class Reaction
     void _armStroke(SpringNetwork & network, Bond & bond, unsigned electrophile, unsigned nucleophile,
                     const std::map<std::string, const io::ReactionAtom *> & atomof);
     void _advanceRamps(SpringNetwork & network, unsigned iteration);
+    // Scales the depth of every well this firing broke by the bond order of the
+    // bond it made, so one comes undone as the other forms. See the definition.
+    void _advanceCoupling(SpringNetwork & network, Bond & bond) const;
+    // Moves the electrophile's own group to the product geometry at the firing
+    // step. The only mechanism measured to let a reaction complete.
+    void _placeProduct(SpringNetwork & network, unsigned electrophile, unsigned nucleophile,
+                       unsigned leaving) const;
 
     // Reads every term the network computes. Static because it asks the network
     // nothing about the reaction.

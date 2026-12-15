@@ -120,7 +120,7 @@ void ReactionRuleReader::_parse_line(const std::string & line, size_t line_id)
                         keyword == "FREEROTOR");
     const bool isPost = (keyword == "LENGTH" || keyword == "ANGLE" || keyword == "TORSION" || keyword == "MESH" || keyword == "CHARGE" || keyword == "BOND" ||
                          keyword == "STROKE" || keyword == "ENERGY" || keyword == "SLEEP" ||
-                         keyword == "BREAK" || keyword == "RAMP");
+                         keyword == "BREAK" || keyword == "RAMP" || keyword == "COUPLE" || keyword == "PLACE");
     if (!isPre && !isPost)
         logging::die("ReactionRuleReader: line %d: unknown record '%s'", static_cast<int>(line_id), tokens[0].c_str());
     if (_section == Section::None)
@@ -310,6 +310,19 @@ void ReactionRuleReader::_parse_line(const std::string & line, size_t line_id)
         }
         rule.breaks.push_back(b);
     }
+    else if (keyword == "PLACE")
+    {
+        expect(tokens, 2, "PLACE <departure, A>", line_id);
+        rule.place = static_cast<double>(asFloat(tokens[1], "PLACE", line_id));
+        if (rule.place < 0.0)
+            logging::die("ReactionRuleReader: line %d: PLACE takes how far the leaving fragment's bond is "
+                         "OPENED, in A, which cannot be negative.", static_cast<int>(line_id));
+    }
+    else if (keyword == "COUPLE")
+    {
+        expect(tokens, 1, "COUPLE", line_id);
+        rule.couple = true;
+    }
     else if (keyword == "SLEEP")
     {
         if (tokens.size() < 2)
@@ -368,6 +381,23 @@ void ReactionRuleReader::_validate(const ReactionRule & rule, size_t line_id) co
     {
         require(b.first, "BREAK");
         require(b.second, "BREAK");
+    }
+
+    // COUPLE scales the depth of a well by the bond order of the bond being
+    // made, so it needs BOTH: a BREAK carrying a dissociation energy to scale,
+    // and something being made to scale it by. Without either it would be a
+    // silent no-op, which is the kind of record this format refuses to have.
+    if (rule.couple)
+    {
+        const bool hasmorse = std::any_of(rule.breaks.begin(), rule.breaks.end(),
+                                         [](const ReactionBreak & b) { return b.dissociation > 0.0; });
+        if (!hasmorse)
+            logging::die("ReactionRuleReader: COUPLE scales the depth of a Morse well by how far the bond "
+                         "being made still is, and this rule declares no BREAK with a dissociation energy, "
+                         "so there is no depth to scale.");
+        if (rule.mesh.empty() && rule.bonds.empty())
+            logging::die("ReactionRuleReader: COUPLE needs a bond being MADE to scale by, and this rule "
+                         "declares neither a MESH nor a BOND.");
     }
 
     // THE .psite's TRAP, REFUSED HERE. Its angular factor was skipped when a

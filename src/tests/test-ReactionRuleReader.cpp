@@ -675,3 +675,93 @@ TEST(ReactionRuleReader, RefusesAFourthTokenOnBreak)
     io::ReactionRuleReader reader(file.path());
     EXPECT_DEATH(reader.read(), "BREAK expects 2 or 3 tokens");
 }
+
+// COUPLE scales the depth of every well the rule breaks by the bond order of
+// the bond it makes, so one comes undone AS the other forms. It needs both
+// halves, and says so rather than being a silent no-op.
+TEST(ReactionRuleReader, AcceptsCoupleWithAMorseBreakAndABond)
+{
+    ReactionFile file(std::string(COMPLETE) + "BREAK ECA NCA 73.7\nBOND E N 1.33\nCOUPLE\n");
+    io::ReactionRuleReader reader(file.path());
+    reader.read();
+    ASSERT_EQ(reader.rules().size(), 1u);
+    EXPECT_TRUE(reader.rules()[0].couple);
+}
+
+TEST(ReactionRuleReader, CoupleIsOffUnlessAsked)
+{
+    ReactionFile file(std::string(COMPLETE) + "BREAK ECA NCA 73.7\nBOND E N 1.33\n");
+    io::ReactionRuleReader reader(file.path());
+    reader.read();
+    ASSERT_EQ(reader.rules().size(), 1u);
+    EXPECT_FALSE(reader.rules()[0].couple);
+}
+
+TEST(ReactionRuleReader, RefusesCoupleWithNoDepthToScale)
+{
+    // A BREAK with no dissociation energy is deleted, not scaled: there is no
+    // well for the bond order to act on.
+    ReactionFile file(std::string(COMPLETE) + "BREAK ECA NCA\nBOND E N 1.33\nCOUPLE\n");
+    io::ReactionRuleReader reader(file.path());
+    EXPECT_DEATH(reader.read(), "no depth to scale");
+}
+
+TEST(ReactionRuleReader, RefusesCoupleWithNothingBeingMade)
+{
+    // Built without COMPLETE, which always supplies a MESH: the guard is for a
+    // rule that makes nothing at all, and the fixture cannot express that.
+    ReactionFile file("REACTION bare\n"
+                      "PRE\n"
+                      "ATOM     E     C\n"
+                      "ATOM     EO    O     E\n"
+                      "ATOM     ECA   CA    E\n"
+                      "ATOM     N     N\n"
+                      "ATOM     NCA   CA    N\n"
+                      "SITE     E     EO    ^ECA:75\n"
+                      "SITE     N     NCA\n"
+                      "PAIR     E     N\n"
+                      "DISTANCE 3.0\n"
+                      "WEIGHT   0.80\n"
+                      "POST\n"
+                      "BREAK    ECA   NCA   73.7\n"
+                      "COUPLE\n");
+    io::ReactionRuleReader reader(file.path());
+    EXPECT_DEATH(reader.read(), "bond being MADE");
+}
+
+// PLACE moves the electrophile's group to the product geometry at the firing
+// step, the broken bond opened by the declared departure.
+TEST(ReactionRuleReader, AcceptsAPlacementDeparture)
+{
+    ReactionFile file(std::string(COMPLETE) + "BREAK ECA NCA 73.7\nPLACE 0.60\n");
+    io::ReactionRuleReader reader(file.path());
+    reader.read();
+    ASSERT_EQ(reader.rules().size(), 1u);
+    EXPECT_NEAR(reader.rules()[0].place, 0.60, 1e-5);
+}
+
+TEST(ReactionRuleReader, PlacementIsOffUnlessAsked)
+{
+    ReactionFile file(std::string(COMPLETE) + "BREAK ECA NCA 73.7\n");
+    io::ReactionRuleReader reader(file.path());
+    reader.read();
+    ASSERT_EQ(reader.rules().size(), 1u);
+    // Negative is the flag for "do not place", so that a declared ZERO departure
+    // -- place the group but open nothing -- stays a thing one can ask for.
+    EXPECT_LT(reader.rules()[0].place, 0.0);
+}
+
+TEST(ReactionRuleReader, AcceptsAZeroDeparture)
+{
+    ReactionFile file(std::string(COMPLETE) + "BREAK ECA NCA 73.7\nPLACE 0.0\n");
+    io::ReactionRuleReader reader(file.path());
+    reader.read();
+    EXPECT_NEAR(reader.rules()[0].place, 0.0, 1e-9);
+}
+
+TEST(ReactionRuleReader, RefusesANegativeDeparture)
+{
+    ReactionFile file(std::string(COMPLETE) + "BREAK ECA NCA 73.7\nPLACE -0.60\n");
+    io::ReactionRuleReader reader(file.path());
+    EXPECT_DEATH(reader.read(), "cannot be negative");
+}

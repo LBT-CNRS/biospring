@@ -129,6 +129,27 @@ struct ReactionRule
     float weight = 0.0f;   // 0..1, required at BOTH ends
     unsigned dwell = 0;    // consecutive steps
     std::vector<std::string> freeLabels;
+    // COUPLE: the depth of every well this rule BREAKS is scaled by how far the
+    // bond it MAKES still is. A bond that comes undone because another one forms
+    // is what a transition state is, and it is what neither mechanism does on
+    // its own -- measured on 1QRA, the old path breaks the bond and cannot
+    // account for it, a lone Morse accounts for it and does not break it.
+    //
+    // The scaling factor is the bond order of the forming bond, exp(-alpha.dr),
+    // which is ReaxFF's own quantity and the thing EVB puts off the diagonal.
+    bool couple = false;
+    // PLACE <shift>: move the electrophile's own group to the PRODUCT geometry
+    // at the firing step, the leaving fragment's bond opened by `shift` angstrom.
+    //
+    // WHY IT EXISTS. Measured on 1QRA, moving the attacking oxygen ALONE to the
+    // product's bond length costs 2544 kJ/mol of 12-6 -- its worst neighbour
+    // being an oxygen of the phosphate ITSELF at 1.86 A, where a real phosphate
+    // has 2.5 A. The destination is OCCUPIED until the group rearranges. Moving
+    // the group together costs -4.9 kJ/mol at a 0.60 A departure against +481
+    // for the reactant: 486 kJ/mol BETTER. Completion is therefore not an energy
+    // problem, and declared energy, a softened mesh and bond-order coupling were
+    // each measured and each fails.
+    double place = -1.0;   // A, negative = off
     // Ends whose ORIENTATION is deliberately not a criterion. A water
     // rotates on a picosecond timescale -- measured here, its lone-pair
     // axis sweeping 25 to 165 degrees within a few hundred steps once

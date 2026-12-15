@@ -52,7 +52,7 @@ class ReactionFile
     void write(unsigned dwell = 1, unsigned ramp = 0, const std::string & sleep = "", float distance = 3.2f,
                float weight = 0.5f, const std::string & site = "SITE     E    EO    ^ECA:75",
                const std::string & stroke = "", double energy = 0.0, const std::string & bond = "",
-               const std::string & breaks = "")
+               const std::string & breaks = "", double place = -1.0)
     {
         std::ofstream out(_path);
         out << "REACTION peptide_bond\n"
@@ -88,6 +88,8 @@ class ReactionFile
             out << "SLEEP    " << sleep << "\n";
         if (!breaks.empty())
             out << "BREAK    " << breaks << "\n";
+        if (place >= 0.0)
+            out << "PLACE    " << place << "\n";
         if (!stroke.empty())
             out << stroke << "\n";
         if (!bond.empty())
@@ -1099,4 +1101,57 @@ TEST(PeptideBond, ABreakWithoutADissociationEnergyStillDeletesTheSpring)
     ASSERT_EQ(network.getReaction().getNumberOfBonds(), 1u) << "the reaction never fired";
     EXPECT_FALSE(network.getParticle(idx.c).isInSpringNeighbors(idx.o))
         << "the old path no longer breaks the bond it was asked to break";
+}
+
+// PLACE MOVES THE GROUP, AND THAT IS THE WHOLE POINT. Measured on 1QRA, moving
+// the attacking atom alone to the product's bond length costs 2544 kJ/mol of
+// 12-6 -- the destination is occupied by the electrophile's own substituents --
+// while moving the group together costs less than the reactant did. This checks
+// the mechanism does what it says: the centre moves, the broken bond opens by
+// the declared departure, and the group's own springs are re-rested so the mesh
+// does not pull it all back (which, measured without the re-rest, it did: the
+// bond reached 1.75 A and sprang out to 3.83).
+TEST(PeptideBond, PlaceMovesTheGroupAndOpensTheBrokenBond)
+{
+    const double DEPARTURE = 0.60;
+    ReactionFile rules;
+    spn::SpringNetwork network;
+    configuration::Configuration config;
+    const Pair idx = build(network, config, rules, 2.9f, false, 1, 40, 50, true);
+    rules.write(1, 40, "", 3.2f, 0.5f, "SITE     E    EO    ^ECA:75", "", 0.0, "", "E    EO   73.7", DEPARTURE);
+    config.sim.nbsteps = 1;
+    network.setup(config);
+
+    const Vector3f before = network.getParticle(idx.c).getPosition();
+    const float broken_before = (network.getParticle(idx.c).getPosition() -
+                                 network.getParticle(idx.o).getPosition()).norm();
+    for (unsigned step = 0; step <= 3; ++step)
+        network.computeStep();
+    ASSERT_EQ(network.getReaction().getNumberOfBonds(), 1u) << "the reaction never fired";
+
+    const Vector3f after = network.getParticle(idx.c).getPosition();
+    EXPECT_GT((after - before).norm(), 0.1f) << "the electrophile did not move, so nothing was placed";
+    const float broken_after = (network.getParticle(idx.c).getPosition() -
+                                network.getParticle(idx.o).getPosition()).norm();
+    EXPECT_GT(broken_after, broken_before + 0.3f)
+        << "the bond PLACE was told to open stayed shut: " << broken_before << " A to " << broken_after;
+}
+
+TEST(PeptideBond, NoPlacementWithoutTheRecord)
+{
+    ReactionFile rules;
+    spn::SpringNetwork network;
+    configuration::Configuration config;
+    const Pair idx = build(network, config, rules, 2.9f, false, 1, 40, 50, true);
+    rules.write(1, 40, "", 3.2f, 0.5f, "SITE     E    EO    ^ECA:75", "", 0.0, "", "E    EO   73.7");
+    config.sim.nbsteps = 1;
+    network.setup(config);
+
+    const Vector3f before = network.getParticle(idx.c).getPosition();
+    for (unsigned step = 0; step <= 3; ++step)
+        network.computeStep();
+    ASSERT_EQ(network.getReaction().getNumberOfBonds(), 1u);
+    // It still moves -- it is being integrated -- but not by a placement's leap.
+    EXPECT_LT((network.getParticle(idx.c).getPosition() - before).norm(), 0.1f)
+        << "something placed the group without being asked to";
 }

@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <set>
 #include <string>
 
 #include "IO/ReduceRuleReader.h"
@@ -946,6 +947,41 @@ void Reaction::_form(SpringNetwork & network, unsigned electrophile, unsigned nu
     _armStroke(network, bond, electrophile, nucleophile, atomof);
     _armFormation(network, bond);
 
+    // PLACED BEFORE THE TORSIONS AND THE 1-4 SET, which are both derived from
+    // the geometry: moving the group first means they are built on the product.
+    if (_rule.place >= 0.0 && bond.leavingatom >= 0)
+        _placeProduct(network, electrophile, nucleophile, static_cast<unsigned>(bond.leavingatom));
+    else if (_rule.place >= 0.0)
+        logging::warning("Reaction '%s': PLACE needs a BREAK to know which way the fragment departs, and none "
+                         "resolved on this pair.", _rule.name.c_str());
+
+    // WHICH BOND DRIVES THE COUPLING: the one being MADE between the two atoms
+    // the rule paired. Chosen here rather than declared, because it is the same
+    // pair the gate measured and there is no second candidate.
+    if (_rule.couple && !bond.morsed.empty())
+    {
+        for (unsigned id : bond.springs)
+        {
+            const Spring & spring = network.getSpring(id);
+            const unsigned a = static_cast<unsigned>(spring.getParticle1().getId());
+            const unsigned b = static_cast<unsigned>(spring.getParticle2().getId());
+            if ((a == electrophile && b == nucleophile) || (a == nucleophile && b == electrophile))
+            {
+                bond.driver = static_cast<int>(id);
+                break;
+            }
+        }
+        if (bond.driver < 0)
+            logging::warning("Reaction '%s': COUPLE found no spring between the two atoms the gate paired, so "
+                             "the wells it breaks keep their full depth. A MESH over exactly those two is what "
+                             "makes one.",
+                             _rule.name.c_str());
+        else
+            logging::info("Reaction '%s': %zu well(s) coupled to the bond being made -- their depth is scaled by "
+                          "its bond order, so they come undone AS it forms.",
+                          _rule.name.c_str(), bond.morsed.size());
+    }
+
     _addTorsions(network, electrophile, nucleophile);
     // The bonded topology just changed, so the 1-4 set derived from it is stale.
     // A no-op unless scale14.enable is set.
@@ -1248,6 +1284,124 @@ void Reaction::_reportSpanning(const SpringNetwork & network, unsigned a, unsign
                   _rule.name.c_str(), count, held);
 }
 
+// PLACING THE PRODUCT, which is the only thing measured to work.
+//
+// The group moved is the electrophile and the atoms bonded to it EXCEPT the one
+// the BREAK names, plus the nucleophile that becomes its new substituent. They
+// are put where a free tetrahedral centre has them -- the nucleophile apical and
+// the others at 109.47 degrees and 1.53 A -- and the whole group is displaced
+// along that axis by the declared departure, which opens the bond being broken.
+//
+// Hardcoded for a tetrahedral centre, exactly as referenceGeometry is hardcoded
+// for a peptide plane, and for the same reason: the internal coordinates of a
+// product are not in the .bi.ff files, which carry force constants and torsions
+// and no equilibrium lengths at all. A rule whose electrophile is not such a
+// centre opts out by not writing the record.
+//
+// VELOCITIES OF THE MOVED ATOMS ARE ZEROED, as SF2MD does for the same reason:
+// a jump the integrator did not make leaves the old momenta pointing at the old
+// geometry, and keeping them is an anomalous kinetic energy.
+void Reaction::_placeProduct(SpringNetwork & network, unsigned electrophile, unsigned nucleophile,
+                             unsigned leaving) const
+{
+    const float TETRAHEDRAL = 109.47f;      // deg
+    const float CENTRE_BOND = 1.53f;        // A, a free phosphate's P-O
+    const float BOND_MAX = 1.9f;            // A, what counts as a bond here
+
+    const Vector3f centre = network.getParticle(electrophile).getPosition();
+    Vector3f axis = centre - network.getParticle(leaving).getPosition();
+    axis.normalize();
+
+    // The substituents that stay with the centre: bonded to it, not the leaver.
+    std::vector<unsigned> kept;
+    for (const auto & entry : network.getParticle(electrophile).getSpringNeighbors())
+    {
+        const Spring * spring = entry.second;
+        if (spring == nullptr || spring->getEquilibrium() > BOND_MAX)
+            continue;
+        const unsigned other = entry.first;
+        if (other == leaving || other == nucleophile)
+            continue;
+        kept.push_back(other);
+    }
+    if (kept.empty())
+    {
+        logging::warning("Reaction '%s': PLACE found nothing bonded to the electrophile besides the leaving atom, "
+                         "so there is no group to place.", _rule.name.c_str());
+        return;
+    }
+
+    // A frame on the axis. The first perpendicular is taken from the atom that
+    // is already there, so the group turns as little as it has to.
+    Vector3f ref = network.getParticle(kept[0]).getPosition() - centre;
+    ref = ref - axis * ref.dot(axis);
+    if (ref.norm() < 1e-4f)
+        ref = Vector3f(axis.getY(), -axis.getX(), axis.getZ());
+    ref.normalize();
+    Vector3f other = axis ^ ref;   // operator^ is the cross product here
+
+    const float shift = static_cast<float>(_rule.place);
+    const Vector3f moved = centre + axis * shift;
+    const float theta = TETRAHEDRAL * static_cast<float>(M_PI) / 180.0f;
+
+    network.getParticle(electrophile).setPosition(moved);
+    network.getParticle(electrophile).setVelocity(Vector3f(0.0f, 0.0f, 0.0f));
+    const float apical = (network.getParticle(nucleophile).getPosition() - centre).norm();
+    network.getParticle(nucleophile).setPosition(moved + axis * (apical > 0.0f ? 1.61f : 1.61f));
+    network.getParticle(nucleophile).setVelocity(Vector3f(0.0f, 0.0f, 0.0f));
+    for (size_t k = 0; k < kept.size(); ++k)
+    {
+        const float phi = 2.0f * static_cast<float>(M_PI) * static_cast<float>(k) / static_cast<float>(kept.size());
+        const Vector3f dir = axis * std::cos(theta) +
+                             (ref * std::cos(phi) + other * std::sin(phi)) * std::sin(theta);
+        network.getParticle(kept[k]).setPosition(moved + dir * CENTRE_BOND);
+        network.getParticle(kept[k]).setVelocity(Vector3f(0.0f, 0.0f, 0.0f));
+    }
+    // AND THE GROUP'S OWN SPRINGS ARE RE-RESTED TO WHERE THEY NOW ARE. Without
+    // this the mesh still holds the REACTANT's internal geometry and fights the
+    // placement: measured on 1QRA, the steric fell by 807 kJ/mol as predicted
+    // and the spring term rose by 1099, for +295 net. A spring whose two ends
+    // both moved is part of the group being placed, so its rest length is the
+    // product's; one with a single end moved spans the boundary and is left
+    // alone, because the other end did not consent to anything.
+    std::set<unsigned> movedset(kept.begin(), kept.end());
+    movedset.insert(electrophile);
+    movedset.insert(nucleophile);
+    unsigned rerested = 0;
+    double released = 0.0;
+    std::set<unsigned> seen;
+    for (unsigned atom : movedset)
+    {
+        for (const auto & entry : network.getParticle(atom).getSpringNeighbors())
+        {
+            if (entry.second == nullptr || movedset.count(entry.first) == 0)
+                continue;   // one end outside: it spans the boundary, leave it
+            const unsigned id = entry.second->getId();
+            if (!seen.insert(id).second)
+                continue;   // the CSR holds each spring from both of its ends
+            Spring & spring = network.getSpring(id);
+            spring.computeLength();
+            const float d = spring.getLength() - spring.getEquilibrium();
+            released += 0.5 * static_cast<double>(spring.getStiffness()) *
+                        static_cast<double>(d) * static_cast<double>(d);
+            spring.setEquilibrium(spring.getLength());
+            ++rerested;
+        }
+    }
+    if (rerested)
+        logging::info("Reaction '%s': %u spring(s) inside the placed group re-rested to the product's own "
+                      "lengths, releasing %.2f kJ.mol-1 of strain the mesh would otherwise have held against "
+                      "the placement.",
+                      _rule.name.c_str(), rerested, released);
+
+    logging::info("Reaction '%s': product placed -- the centre and its %zu substituent(s) moved %.2f A along the "
+                  "apical axis, the new bond set to 1.61 A and the broken one opened to %.2f A. Their velocities "
+                  "are zeroed, as a jump the integrator did not make leaves momenta pointing at the old geometry.",
+                  _rule.name.c_str(), kept.size() + 1, shift,
+                  (network.getParticle(electrophile).getPosition() -
+                   network.getParticle(leaving).getPosition()).norm());
+}
+
 void Reaction::_breakBonds(SpringNetwork & network, Bond & bond, unsigned electrophile, unsigned nucleophile,
                            const std::map<std::string, const io::ReactionAtom *> & atomof)
 {
@@ -1291,6 +1445,10 @@ void Reaction::_breakBonds(SpringNetwork & network, Bond & bond, unsigned electr
             continue;
         }
         const unsigned id = held->second->getId();
+        // Which of the two is the one that LEAVES: the one that is not the
+        // electrophile, since a BREAK names the bond from it outward.
+        if (bond.leavingatom < 0)
+            bond.leavingatom = (static_cast<unsigned>(a) == electrophile) ? b : a;
 
         // WITH A DISSOCIATION ENERGY, THE BOND IS NOT REMOVED AT ALL. It becomes
         // a Morse well: the same law at the bottom of the well, flattening to De
@@ -1303,6 +1461,8 @@ void Reaction::_breakBonds(SpringNetwork & network, Bond & bond, unsigned electr
         {
             Spring & spring = network.getSpring(id);
             spring.setDissociation(static_cast<float>(declared.dissociation));
+            bond.morsed.push_back(id);
+            bond.morsedepth.push_back(static_cast<float>(declared.dissociation));
             logging::info("Reaction '%s': BREAK %s %s is now a Morse well, De = %.2f kJ.mol-1, alpha = %.2f A-1 "
                           "from k = %.1f kJ.mol-1.A-2 -- it breaks by being pulled, and nothing is deleted or "
                           "drawn out.",
@@ -1683,6 +1843,59 @@ void Reaction::_reportStroke(const SpringNetwork & network, const Bond & bond) c
                   _rule.name.c_str(), got, asked, asked > 1e-9 ? 100.0 * got / asked : 0.0);
 }
 
+// THE COUPLING, EVERY STEP: a well comes undone AS another bond forms.
+//
+// WHY THIS AND NOT A DEEPER WELL OR A STIFFER SPRING. Measured on 1QRA with the
+// same control, the two mechanisms that exist each fail in their own way: the
+// declared-energy path breaks the bond (2.84 A from 1.645 at rest) and cannot
+// account for the 256.74 kJ/mol it deletes, while a lone Morse well accounts for
+// everything and does not break it at all (1.68 A) -- 73.7 kJ/mol is 29.6 kT, so
+// nothing thermal opens it and nothing else is pushing. Swapping one failure for
+// the other is not progress. What a transition state actually is, is one bond
+// coming undone BECAUSE another forms, and that is a coupling between two
+// lengths rather than a property of either.
+//
+// The factor is the forming bond's own BOND ORDER, u = exp(-alpha.dr), which is
+// ReaxFF's quantity and what EVB puts off the diagonal: 1 at the product length,
+// falling to 0 as the bond is still far. The breaking well's depth becomes
+// De.(1 - u), so it is at full depth while nothing has formed and flat once the
+// new bond is made.
+//
+// IT IS NOT CONSERVATIVE AND THE ENGINE SAYS SO. Scaling a depth moves energy
+// that no force did work for, exactly as EVB's coupling is fitted rather than
+// derived. The amount is accumulated in bond.coupled and reported at the end of
+// the ramp, so it is a number on the page and not a silence. Making it
+// conservative means a genuine two-length potential V(r_break, r_form) whose
+// derivative with respect to r_form is a real force -- the next step if this
+// one earns it.
+void Reaction::_advanceCoupling(SpringNetwork & network, Bond & bond) const
+{
+    if (bond.driver < 0 || bond.morsed.empty())
+        return;
+    const Spring & driver = network.getSpring(static_cast<unsigned>(bond.driver));
+    const float alpha = driver.getMorseAlpha() > 0.0f ? driver.getMorseAlpha() : 2.1f;
+    const float dr = driver.getLength() - driver.getEquilibrium();
+    // Clamped: past the minimum the bond is MORE than made, and a factor above
+    // one would deepen a well the chemistry is undoing.
+    float order = std::exp(-alpha * (dr > 0.0f ? dr : 0.0f));
+    if (order > 1.0f)
+        order = 1.0f;
+
+    for (size_t k = 0; k < bond.morsed.size(); ++k)
+    {
+        Spring & well = network.getSpring(bond.morsed[k]);
+        const double was = static_cast<double>(well.getEnergy());
+        well.setDissociation(bond.morsedepth[k] * (1.0f - order));
+        // What the rescaling moved, at this geometry: the well's energy before
+        // and after, with nothing having happened in between.
+        const float d = well.getLength() - well.getEquilibrium();
+        const float u = std::exp(-well.getMorseAlpha() * d);
+        const double now = static_cast<double>(well.getDissociation()) *
+                           static_cast<double>((1.0f - u) * (1.0f - u));
+        bond.coupled += now - was;
+    }
+}
+
 void Reaction::_advanceRamps(SpringNetwork & network, unsigned iteration)
 {
     for (Bond & bond : _bonds)
@@ -1694,6 +1907,7 @@ void Reaction::_advanceRamps(SpringNetwork & network, unsigned iteration)
             _reportGap(network, bond, iteration);
             bond.gapped = true;
         }
+        _advanceCoupling(network, bond);
         if (iteration > bond.step + _ramp)
         {
             _stiffenArrived(network, bond, iteration);
@@ -1731,6 +1945,11 @@ void Reaction::_advanceRamps(SpringNetwork & network, unsigned iteration)
                                   iteration, bond.leaving.size());
                 _reportBudget(network, bond, iteration);
                 _reportStroke(network, bond);
+                if (bond.driver >= 0)
+                    logging::info("Reaction '%s': the coupling moved %.2f kJ.mol-1 while undoing %zu well(s) as the "
+                                  "new bond formed. No force did work for it -- it is the price of scaling a depth, "
+                                  "the same concession EVB makes for a coupling it fits rather than derives.",
+                                  _rule.name.c_str(), bond.coupled, bond.morsed.size());
             }
             continue;
         }
