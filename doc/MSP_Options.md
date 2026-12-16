@@ -804,6 +804,116 @@ very nearly NOTHING, which is the honest reading of the mechanism: it puts the s
 product's geometry without offering it energy, and what the chemistry is worth stays to be declared
 separately, through the depth of the wells and their asymmetry.
 
+### Giving the reaction a reverse: `MORSE <label> <label> <depth>`
+
+  **A harmonic spring cannot break, so a reaction that only makes them is a
+ratchet.** `BREAK` gives a well to a bond the reaction DESTROYS; this gives one to
+the bond it MAKES, so the same bond can come apart again. Measured on 096's soup
+of free amino acids: 18 of its 24 molecules were bonded within 50 ps, where
+equilibrium puts about 0.4 % of them in a dipeptide. That is not a displaced
+equilibrium, it is the absence of one.
+
+  **The well is dug once the bond has ARRIVED, not at its birth**, and the reason
+is the same property that makes a Morse break at all: it is flat far from its
+minimum. A bond born as a well would never be drawn in, because the force would
+fall off faster than the ramp closes the gap. So the conversion happens where the
+ramp ends, with the bond already at its declared length, and the engine reports
+the depth, the `alpha` it implies, and how many kT that is at 300 K.
+
+  **The depth is the enthalpic side of the reverse, and its order of magnitude
+follows from the rate you want.** The barrier to dissociation IS the depth, so
+the rate goes as `nu.exp(-De/kT)` with `nu` a bond vibration, of order 10 per
+picosecond. Over 50 ps that is about 500 attempts, so one break per bond needs
+`De/kT` near 6.2, which at 300 K is **about 15 kJ/mol**. That lands close to the
++8 to +16 kJ/mol a condensation of two free amino acids is uphill by, and the
+proximity is not a coincidence: both are the same reverse reaction seen from
+different sides.
+
+  **What it does NOT buy is realism in the rate.** A real peptide bond does not
+come apart in picoseconds either -- its hydrolysis has a half-life of about 400
+years at 25 C (Radzicka & Wolfenden) -- so a model that makes bonds in
+picoseconds AND breaks them in picoseconds is not closer to the chemistry, it is
+differently wrong. What the reverse buys is that the bond count reaches a
+PLATEAU instead of consuming every molecule in the box, which is what makes a
+forward rate measurable at all, and that the reaction stops being thermodynamic
+nonsense in direction.
+
+### Breaking is a SECOND RULE, not the first one run backwards
+
+  **Forming a bond and breaking one are two reactions.** A peptide bond is formed
+on the ribosome from an ACTIVATED ester -- the amine attacks, the tRNA leaves --
+and hydrolysed by a WATER in a protease's site, through another transition state
+entirely. Microscopic reversibility binds a reaction to its own reverse under the
+same conditions, and these have different leaving groups: the reverse of
+ribosomal formation is aminolysis by the tRNA, not hydrolysis. `REACTER` takes
+the same view -- one template pair per reaction, and a second pair for the other
+direction, never a reversible one.
+
+  So this engine does not make a reaction reversible. `data/reducerules` ships
+`ProteinPeptideBond.react` and `ProteinPeptideHydrolysis.react`, and
+`NucleotideHydrolysis.react` was already that shape. Each declares its own
+trigger, its own geometry and its own energy; neither claims a rate, which is the
+trade the discrete topology switch was chosen with in the first place.
+
+  **A hydrolysis rule needed three things the engine did not have**, and all three
+come back to one fact: *the mesh records no difference between a bond and a
+valence angle's 1-3 pair*. `--rigidbody` springs every angle as well as every
+bond, so "is there a spring between these two" answers yes for an atom two bonds
+away.
+
+  * **A label resolves chemically when the rule declares it bonded.** A label is
+    looked for in the reacting pair's two residues -- the carbonyl's and the
+    WATER's -- and a peptide's scissile bond spans the carbonyl's residue and the
+    AMINE's, so the amide nitrogen is in neither. Worse, the carbonyl's own
+    residue has an N as well, two bonds away, and the residue lookup found that
+    one. Naming a label in a `BREAK` beside the electrophile's own label declares
+    the bond, so such a label is resolved as the atom of that name BONDED to the
+    electrophile -- the rule `SLEEP` has always used for a leaving group, applied
+    to `BREAK` and `BOND` as a fallback, so nothing that resolved before resolves
+    differently.
+  * **Bonded means 2.0 A or less.** Without that the chemical rule was fooled in
+    its turn: a free amino acid's N is a spring neighbour of its own C through
+    the angle N-CA-C, and the hydrolysis fired on a free leucine. A real bond
+    measures 1.2 to 1.9 A -- methionine's C-S, the longest here, is 1.820 --
+    while a 1-3 pair between heavy atoms starts near 2.2. `081`'s cleanup already
+    cuts on a length for the same reason.
+  * **A site whose bond to break is absent is not a site.** The hydrolysis armed
+    on all 25 carbonyls of a soup of free amino acids, where exactly ONE amide
+    bond exists. And removing a site is not enough on its own: the angular weight
+    starts at 1.0 and is only multiplied when the site is VALID, so an atom
+    without one passed every threshold instead of failing it -- it reported
+    "best angular weight 1.000". An atom with no site is now no candidate, where
+    the rule declares a site for its role.
+
+### Letting the junction go: what a Morse'd `BREAK` could not do alone
+
+  **A well lets the bond's own spring go slack and says nothing about the angles
+built on it.** Those are the 1-3 pairs of X-a-b and a-b-Y, `(degree of a - 1) +
+(degree of b - 1)` of them, and they tie the two sides together whatever the bond
+does -- which is why, as the `BREAK` section says, a leaving group did not
+actually leave. Measured with a well of 2.00 kJ/mol, which is 0.8 kT and should
+open on contact, four bonds of a soup held at **1.36 +/- 0.05 A** and never
+passed 1.76. With the junction fading, the same well let them go to 4.3-16.6 A.
+
+  **What fades is the STIFFNESS, and that is forced rather than chosen.** A
+shallow well is a NARROW one, `alpha = sqrt(k / 2De)`: at 2 kJ/mol that is 12.75
+A-1, flat within 0.08 A. For a 1-3 pair to let go over an angstrom it would need
+`alpha` near 1.5 and hence `De` near 145 kJ/mol -- DEEPER than the bond it is
+meant to release. So the spanning springs keep their rest lengths and have their
+stiffness multiplied by the broken bond's own order, `u = exp(-alpha.dr)`: 1 while
+it sits at its minimum, 0 once it is gone. An angle whose bond has gone is not an
+angle.
+
+  The energy this moves is not conservative -- scaling a stiffness is not work --
+so the engine accumulates and reports it, as `COUPLE` does. Measured on actin's
+hydrolysis: the junction let go at an order of 0.098, the 8 springs across it down
+to 9.8 % of their stiffness, and the fading moved **12.99 kJ/mol**, against the
+**256.74** the deleting path used to erase.
+
+  It also says when a bond has come undone, which nothing else did:
+`getNumberOfBonds()` is `_bonds.size()` and no entry is ever removed, so the
+"bonds formed" line counts formations and cannot fall.
+
 ### Coupling the two wells: `COUPLE`
 
   `COUPLE` scales the depth of every well `BREAK` opened by `1 - exp(-alpha.dr)` of the bond being

@@ -1,0 +1,73 @@
+#PEPTIDE HYDROLYSIS, AND IT IS NOT THE CONDENSATION PLAYED BACKWARDS.
+#
+#Forming a peptide bond and hydrolysing one are two reactions, not one reaction
+#and its reverse. The formation happens on the ribosome from an ACTIVATED ester,
+#the amine attacks and the tRNA leaves; the hydrolysis happens by a WATER, in a
+#protease's site, through another transition state entirely. Microscopic
+#reversibility binds a reaction to its own reverse under the same conditions, and
+#these have different leaving groups: the reverse of ribosomal formation is
+#aminolysis by the tRNA, not hydrolysis. So this is a rule of its own, exactly as
+#NucleotideHydrolysis.react is for a phosphate -- which is also the shape REACTER
+#uses, one template pair per reaction and a second pair for the other direction.
+#
+#WHAT IT DOES. A water's oxygen attacks the amide carbonyl on the face its site
+#declares, the C-N goes, and one of the water's protons moves to the nitrogen
+#that is left. The product is a free carboxylic acid and a free amine.
+#
+#THE SCISSILE BOND SPANS TWO RESIDUES, which is why this rule could not be
+#written before. A label resolves in the reacting pair's two residues -- the
+#carbonyl's and the WATER's -- and the amide nitrogen is in neither. The engine
+#now resolves a label the rule has DECLARED bonded to the electrophile (by naming
+#it in a BREAK with the electrophile's own label) chemically instead, which is the
+#same rule SLEEP has always used for a leaving group. Nothing is guessed: the
+#BREAK below states the bond.
+REACTION peptide_hydrolysis
+PRE
+ATOM     E     C
+ATOM     EO    O     E
+ATOM     ECA   CA    E
+ATOM     N     N
+ATOM     W     O
+RESIDUE  W     HOH
+ATOM     WH1   H1    W
+ATOM     WH2   H2    W
+#The attack face, the same geometry the formation uses: 75 degrees off the
+#carbonyl's own plane is where a nucleophile has to come from, and measuring it
+#is what separates a reaction from a coincidence of distance.
+SITE     E     EO    ^ECA:75
+FREEROTOR W
+PAIR     E     W
+#3.50 A, where the formation asks 3.0: a water is smaller than an amino acid and
+#its oxygen reaches the carbon from further out.
+DISTANCE 3.50
+WEIGHT   0.80
+#Held for 800 steps, as the formation is. The dwell IS this model's activation
+#criterion -- there is no barrier to climb -- so the two reactions are given the
+#same one rather than a number that would quietly make one of them faster.
+DWELL    800
+FREE     W
+REPEAT   0
+POST
+#The carboxylic acid's C-O, and the carbon flattens into its carboxylate.
+LENGTH   E     W     1.34
+ANGLE    ECA   E     W     109.5
+ANGLE    EO    E     W     123.0
+MESH     E     EO    ECA   W
+#THE AMIDE BOND BECOMES A MORSE WELL rather than being deleted. Deleting drops
+#the non-bonded exclusion and the pair then meets the full steric wall of its own
+#neighbour in one step; the old path had to drag the rest length out first, which
+#pumps work into a structure that resists it (+1906 kJ/mol of strain measured on
+#1QRA) and then throws away whatever is still stored (256.74 kJ/mol). A well
+#breaks by being PULLED, bounded by its depth and declared.
+#
+#73.7 kJ/mol is what a 650 kJ/mol/A2 spring admits at the width IFF-R reports for
+#a chemical bond, alpha = 2.1 A-1. It is an EFFECTIVE depth and not a handbook
+#bond energy: a real amide C-N is 300-400 kJ/mol, which at 300 K would never
+#break at all -- correctly, since peptide bonds are hydrolysed catalytically and
+#not by agitation.
+BREAK    E     N     73.7
+#AND THE PROTON MOVES. A water that attacks and keeps both its hydrogens is an
+#oxonium, not a carboxylic acid, so one of them goes to the nitrogen the bond has
+#left -- which is what makes it an amine.
+BOND     WH1   N     1.010
+RAMP     200

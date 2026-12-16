@@ -138,6 +138,7 @@ struct ReactionRule
     // The scaling factor is the bond order of the forming bond, exp(-alpha.dr),
     // which is ReaxFF's own quantity and the thing EVB puts off the diagonal.
     bool couple = false;
+
     // PLACE <shift>: move the electrophile's own group to the PRODUCT geometry
     // at the firing step, the leaving fragment's bond opened by `shift` angstrom.
     //

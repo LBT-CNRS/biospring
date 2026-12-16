@@ -112,6 +112,16 @@ class Reaction
         // way the fragment departs. -1 when no BREAK resolved.
         int leavingatom = -1;
         bool placed = false;   // PLACE moved this bond's group into the product
+        // THE JUNCTION A BROKEN BOND WAS HOLDING UP. BREAK with a dissociation
+        // energy lets its OWN spring go slack, and says nothing about the 1-3
+        // pairs of the valence angles that used that bond as a leg: they still
+        // tie the two sides together, which is why a leaving group does not
+        // actually leave. These are the springs whose two ends sit in the two
+        // residues the broken bond joined.
+        std::vector<unsigned> spanning;
+        std::vector<float> spanningstiffness;
+        double faded = 0.0;    // kJ/mol the fading moved; not conserved, so reported
+        bool undone = false;   // said once, when the junction has let go
         int driver = -1;
         double coupled = 0.0;            // kJ.mol-1, cumulative
         bool released = false;
@@ -213,6 +223,10 @@ class Reaction
     void _advanceRamps(SpringNetwork & network, unsigned iteration);
     // Scales the depth of every well this firing broke by the bond order of the
     // bond it made, so one comes undone as the other forms. See the definition.
+    int _resolveLabel(const SpringNetwork & network, unsigned electrophile, unsigned nucleophile,
+                      const std::map<std::string, const io::ReactionAtom *> & atomof,
+                      const std::string & label, bool & said, bool chemicalfirst = false) const;
+    void _fadeJunction(SpringNetwork & network, Bond & bond);
     void _advanceCoupling(SpringNetwork & network, Bond & bond) const;
     // Moves the electrophile's own group to the product geometry at the firing
     // step. The only mechanism measured to let a reaction complete.
@@ -261,6 +275,8 @@ class Reaction
     };
     std::vector<Site> _sites;
     bool _hassites = false;
+    bool _siteforfirst = false;    // the rule declares a site for the approach's first end
+    bool _siteforsecond = false;   // and for its second
 
     // Which numbers one end's site is built from: this term's own table when it
     // has one, the particle's own fields otherwise. The single place that choice

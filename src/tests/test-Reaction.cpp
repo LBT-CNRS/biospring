@@ -1155,3 +1155,77 @@ TEST(PeptideBond, NoPlacementWithoutTheRecord)
     EXPECT_LT((network.getParticle(idx.c).getPosition() - before).norm(), 0.1f)
         << "something placed the group without being asked to";
 }
+
+// A MORSE'D BREAK FREES NOTHING ON ITS OWN, and this is the test that says so.
+// The well lets the bond's OWN spring go slack and says nothing about the 1-3
+// pairs of the valence angles that used that bond as a leg: X-a-b gives X to b,
+// a-b-Y gives a to Y, which is (degree of a - 1) + (degree of b - 1) springs
+// still tying the two sides together. Measured on a soup whose made bond carried
+// a well of 2.00 kJ/mol -- 0.8 kT, which should open on contact -- all four
+// bonds held at 1.36 +/- 0.05 A and never passed 1.76; with the junction fading,
+// the same well let them go to 4.3-16.6 A.
+TEST(PeptideBond, TheBrokenBondsJunctionFadesWithItsOrder)
+{
+    ReactionFile rules;
+    spn::SpringNetwork network;
+    configuration::Configuration config;
+    const unsigned RAMP = 4;
+    const Pair idx = build(network, config, rules, 2.9f, false, 1, RAMP, 50, true);
+    rules.write(1, RAMP, "", 3.2f, 0.5f, "SITE     E    EO    ^ECA:75", "", 0.0, "", "E    EO   73.7");
+    config.sim.nbsteps = 1;
+    network.setup(config);
+
+    for (unsigned step = 0; step <= RAMP + 2; ++step)
+        network.computeStep();
+    ASSERT_EQ(network.getReaction().getNumberOfBonds(), 1u) << "the reaction never fired";
+
+    // CA-O is the 1-3 pair of the angle CA-C-O, so it is one of the springs the
+    // broken C=O was holding up.
+    const auto before = network.getParticle(idx.ca1).getSpringNeighbors();
+    const auto pair = before.find(idx.o);
+    ASSERT_NE(pair, before.end()) << "the fixture should tie CA to O";
+    const float was = pair->second->getStiffness();
+
+    // Pulled open by hand: this fixture has no thermostat, so left alone the
+    // bond sits AT its minimum, its order is exactly 1, and nothing fades --
+    // which is correct, not a defect.
+    network.getParticle(idx.o).setPosition(network.getParticle(idx.o).getPosition() +
+                                           Vector3f(2.5f, 0.0f, 0.0f));
+    network.computeStep();
+
+    const auto after = network.getParticle(idx.ca1).getSpringNeighbors();
+    const auto now = after.find(idx.o);
+    ASSERT_NE(now, after.end()) << "nothing should delete it -- it fades, it does not go";
+    EXPECT_LT(now->second->getStiffness(), was)
+        << "the angle's 1-3 pair kept all " << was << " kJ/mol/A2 although its bond is gone";
+}
+
+TEST(PeptideBond, NothingFadesWithoutADissociationEnergy)
+{
+    ReactionFile rules;
+    spn::SpringNetwork network;
+    configuration::Configuration config;
+    const unsigned RAMP = 4;
+    const Pair idx = build(network, config, rules, 2.9f, false, 1, RAMP, 50, true);
+    // No third token: the old path, which drags the rest length out and deletes.
+    rules.write(1, RAMP, "", 3.2f, 0.5f, "SITE     E    EO    ^ECA:75", "", 0.0, "", "E    EO");
+    config.sim.nbsteps = 1;
+    network.setup(config);
+
+    for (unsigned step = 0; step <= RAMP + 2; ++step)
+        network.computeStep();
+    ASSERT_EQ(network.getReaction().getNumberOfBonds(), 1u);
+    const auto before = network.getParticle(idx.ca1).getSpringNeighbors();
+    const auto pair = before.find(idx.o);
+    if (pair == before.end())
+        GTEST_SKIP() << "the delete path already took it, which is its own business";
+    const float was = pair->second->getStiffness();
+
+    network.getParticle(idx.o).setPosition(network.getParticle(idx.o).getPosition() +
+                                           Vector3f(2.5f, 0.0f, 0.0f));
+    network.computeStep();
+    const auto after = network.getParticle(idx.ca1).getSpringNeighbors();
+    const auto now = after.find(idx.o);
+    if (now != after.end())
+        EXPECT_FLOAT_EQ(now->second->getStiffness(), was) << "it faded without a dissociation energy";
+}

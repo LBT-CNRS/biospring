@@ -20,6 +20,30 @@
 
 namespace biospring
 {
+
+// A BOND AND A 1-3 PAIR ARE THE SAME THING TO THE MESH, and the length is what
+// tells them apart. --rigidbody springs every valence angle as well as every
+// bond, so "is there a spring between these two" answers yes for an atom two
+// bonds away: a free amino acid's N is a spring neighbour of its own C through
+// the angle N-CA-C, and a peptide hydrolysis asking for "the N bonded to this
+// carbonyl" found THAT one and fired on a free leucine.
+//
+// A real bond measures 1.2 to 1.9 A -- methionine's C-S, the longest in these
+// force fields, is 1.820 -- while a 1-3 pair between heavy atoms starts around
+// 2.2. So 2.0 A separates them, and this tree already cuts at a length
+// elsewhere for the same reason: 081's cleanup drops any spring whose
+// equilibrium passes 4.5 A, on the stated grounds that "a bond is 1.2-1.6 A and
+// a 1-3 pair at most 3.2".
+static bool isRealBond(const spn::SpringNetwork & network, unsigned a, unsigned b)
+{
+    const float BOND_MAX = 2.0f;   // A
+    const auto neighbours = network.getParticle(a).getSpringNeighbors();
+    const auto entry = neighbours.find(b);
+    if (entry == neighbours.end() || entry->second == nullptr)
+        return false;
+    return entry->second->getEquilibrium() <= BOND_MAX;
+}
+
 namespace spn
 {
 
@@ -455,7 +479,7 @@ void Reaction::_resolveSites(const SpringNetwork & network)
     }
 
     _sites.assign(network.getNumberOfParticles(), Site());
-    unsigned resolved = 0, missing = 0;
+    unsigned resolved = 0, missing = 0, unbreakable = 0;
     for (const io::ReactionSite & declared : _rule.sites)
     {
         const auto own = nameof.find(declared.label);
@@ -506,11 +530,62 @@ void Reaction::_resolveSites(const SpringNetwork & network)
                 else
                     ++missing;
             }
+            // A SITE WHOSE BOND TO BREAK IS NOT THERE IS NOT A SITE. The rule
+            // declares that bond by naming the electrophile's own label and
+            // another one in a BREAK, and the other atom has to be BONDED to
+            // this one. Without the check, a peptide hydrolysis armed on all 25
+            // carbonyls of a soup of free amino acids, where exactly ONE amide
+            // bond exists: the other 24 would have fired, added a water to a
+            // free carboxylate and broken nothing. An amide and a free acid
+            // differ by precisely this.
+            // ONLY FOR THE ELECTROPHILE'S OWN ROLE. A rule declares a site for
+            // each end of the approach, and the bond a BREAK names hangs off the
+            // first end: asking the NUCLEOPHILE's candidates for it excluded
+            // them all and six tests stopped firing.
+            bool breakable = true;
+            for (const io::ReactionBreak & b : (declared.label == _rule.pairFirst
+                                                    ? _rule.breaks
+                                                    : std::vector<io::ReactionBreak>()))
+            {
+                const std::string other = (b.first == _rule.pairFirst)    ? b.second
+                                          : (b.second == _rule.pairFirst) ? b.first
+                                                                          : std::string();
+                if (other.empty())
+                    continue;
+                const auto wanted = nameof.find(other);
+                if (wanted == nameof.end())
+                    continue;
+                bool found = false;
+                for (const auto & neighbour : network.getParticle(i).getSpringNeighbors())
+                    if (_isNamed(network, neighbour.first, wanted->second) &&
+                        isRealBond(network, i, neighbour.first))
+                        found = true;
+                if (!found)
+                    breakable = false;
+            }
+            if (!breakable)
+            {
+                ++unbreakable;
+                continue;
+            }
+
             _sites[i] = site;
             ++resolved;
         }
     }
     _hassites = true;
+    for (const io::ReactionSite & declared : _rule.sites)
+    {
+        if (declared.label == _rule.pairFirst)
+            _siteforfirst = true;
+        if (declared.label == _rule.pairSecond)
+            _siteforsecond = true;
+    }
+    if (unbreakable)
+        logging::info("Reaction '%s': %u candidate site(s) left out because the bond its BREAK names is not there "
+                      "-- a free acid's carbonyl carries no amide nitrogen, so it is no site for a hydrolysis "
+                      "however good its geometry looks.",
+                      _rule.name.c_str(), unbreakable);
     logging::info("Reaction '%s': %u reactive site(s) resolved from %zu declaration(s).", _rule.name.c_str(), resolved,
                   _rule.sites.size());
     if (missing > 0)
@@ -753,6 +828,20 @@ unsigned Reaction::update(SpringNetwork & network, unsigned iteration)
             // anyone to have looked at its angle".
             const Site ie = _siteInputs(network, e);
             const Site in = _siteInputs(network, n);
+            // AN ATOM WITH NO SITE IS NOT A CANDIDATE, where the rule declares a
+            // site for its role -- and the default is the opposite, which is the
+            // trap. The angular weight starts at 1.0 and is only multiplied when
+            // the site is valid, so an atom WITHOUT one passes every threshold
+            // instead of failing it: a peptide hydrolysis kept firing on free
+            // amino acids reporting "best angular weight 1.000", precisely
+            // because their carbonyls had been left out of the site list for
+            // carrying no amide nitrogen. Declaring a site and then ignoring an
+            // atom that has none would make the declaration meaningless.
+            if (_hassites && ((_siteforfirst && ie.antecedent < 0) || (_siteforsecond && in.antecedent < 0)))
+            {
+                _dwell.erase(pairKey(e, n));
+                continue;
+            }
             const SpringNetwork::HydrogenBondSite se =
                 network.hydrogenBondSite(pe, ie.antecedent, ie.antecedent2, ie.mode, ie.cosangle, ie.sinangle, vhat);
             const SpringNetwork::HydrogenBondSite sn =
@@ -825,6 +914,7 @@ void Reaction::_form(SpringNetwork & network, unsigned electrophile, unsigned nu
         atomof[atom.label] = &atom;
 
     std::vector<unsigned> resolved;
+    std::vector<std::string> meshlabel;
     std::vector<std::string> refname;
     for (const std::string & label : _rule.mesh)
     {
@@ -839,6 +929,7 @@ void Reaction::_form(SpringNetwork & network, unsigned electrophile, unsigned nu
         if (found < 0)
             continue;
         resolved.push_back(static_cast<unsigned>(found));
+        meshlabel.push_back(label);
         refname.push_back(plus ? "+" + atom.name : atom.name);
     }
 
@@ -1111,23 +1202,78 @@ unsigned Reaction::_markLeavingGroup(SpringNetwork & network, unsigned electroph
 // the attacking water to the leaving group: that is BREAK W WH2 and BOND WH2
 // O3B, and putting either atom in the MESH instead would spring it to the whole
 // phosphate.
+// A LABEL RESOLVES IN THE PAIR'S TWO RESIDUES, AND FAILING THAT CHEMICALLY: the
+// atom of that name BONDED to the electrophile, wherever it lives. Without the
+// second half a peptide hydrolysis cannot be written at all -- its scissile bond
+// spans the carbonyl's residue and the amine's, while the nucleophile is the
+// WATER, so the amide nitrogen is in neither residue the first half can reach.
+// The nucleotide hydrolysis this tree ships escapes the problem only because its
+// own scissile bond, PG-O3B, sits INSIDE the nucleotide.
+//
+// The rule is not invented here. SLEEP already resolves its leaving group this
+// way and says why: "the leaving group is defined CHEMICALLY, not by where it
+// lives -- it is the atom BONDED to the electrophile whose name is listed". This
+// applies the same rule to BREAK and to BOND, and only as a FALLBACK, so nothing
+// that resolved before resolves differently now. STROKE is left alone: a power
+// stroke acts on the pair that reacted, and reaching outside it is not something
+// any rule has asked for.
+int Reaction::_resolveLabel(const SpringNetwork & network, unsigned electrophile, unsigned nucleophile,
+                            const std::map<std::string, const io::ReactionAtom *> & atomof,
+                            const std::string & label, bool & said, bool chemicalfirst) const
+{
+    const auto entry = atomof.find(label);
+    if (entry == atomof.end())
+        return -1;
+    const io::ReactionAtom & atom = *entry->second;
+    const unsigned own = _residueof[electrophile];
+    const unsigned next = _residueof[nucleophile];
+    const bool plus = (label == _rule.pairSecond) || (atom.pivot == _rule.pairSecond);
+    // THE RULE ITSELF SAYS WHICH LABELS ARE BONDED TO THE ELECTROPHILE: a
+    // BREAK naming the electrophile's own label and this one declares exactly
+    // that. So such a label is resolved chemically FIRST, everywhere in the
+    // rule and not only inside the BREAK -- a peptide hydrolysis has to put the
+    // water's proton on that same nitrogen with a BOND, and the residue lookup
+    // would hand it the carbonyl's OWN backbone nitrogen, two bonds away and in
+    // the wrong residue. Nothing heuristic is used: the rule declared the bond.
+    bool declaredbonded = false;
+    for (const io::ReactionBreak & b : _rule.breaks)
+        if ((b.first == _rule.pairFirst && b.second == label) ||
+            (b.second == _rule.pairFirst && b.first == label))
+            declaredbonded = true;
+
+    if (!chemicalfirst && !declaredbonded)
+    {
+        const int here = _atomInResidue(network, plus ? next : own, atom.name);
+        if (here >= 0)
+            return here;
+    }
+
+    for (const auto & neighbour : network.getParticle(electrophile).getSpringNeighbors())
+        if (_isNamed(network, neighbour.first, atom.name) && isRealBond(network, electrophile, neighbour.first))
+        {
+            if (!said)
+            {
+                said = true;
+                logging::info("Reaction '%s': '%s' resolved chemically -- the %s bonded to this %s, in residue %u, "
+                              "where the reacting pair holds %u and %u. A bond that spans two residues cannot be "
+                              "named any other way.",
+                              _rule.name.c_str(), label.c_str(), atom.name.c_str(), _electrophilename.c_str(),
+                              _residueof[neighbour.first], own, next);
+            }
+            return static_cast<int>(neighbour.first);
+        }
+    return (chemicalfirst || declaredbonded) ? _atomInResidue(network, plus ? next : own, atom.name) : -1;
+}
+
 void Reaction::_makeBonds(SpringNetwork & network, Bond & bond, unsigned electrophile, unsigned nucleophile,
                           const std::map<std::string, const io::ReactionAtom *> & atomof)
 {
     if (_rule.bonds.empty())
         return;
 
-    const unsigned own = _residueof[electrophile];
-    const unsigned next = _residueof[nucleophile];
+    bool said = false;
     const auto resolve = [&](const std::string & label) -> int
-    {
-        const auto entry = atomof.find(label);
-        if (entry == atomof.end())
-            return -1;
-        const io::ReactionAtom & atom = *entry->second;
-        const bool plus = (label == _rule.pairSecond) || (atom.pivot == _rule.pairSecond);
-        return _atomInResidue(network, plus ? next : own, atom.name);
-    };
+    { return _resolveLabel(network, electrophile, nucleophile, atomof, label, said); };
 
     for (const io::ReactionBond & declared : _rule.bonds)
     {
@@ -1437,24 +1583,41 @@ void Reaction::_breakBonds(SpringNetwork & network, Bond & bond, unsigned electr
     if (_rule.breaks.empty())
         return;
 
-    const unsigned own = _residueof[electrophile];
-    const unsigned next = _residueof[nucleophile];
+    bool said = false;
     const auto resolve = [&](const std::string & label) -> int
-    {
-        const auto entry = atomof.find(label);
-        if (entry == atomof.end())
-            return -1;
-        const io::ReactionAtom & atom = *entry->second;
-        const bool plus = (label == _rule.pairSecond) || (atom.pivot == _rule.pairSecond);
-        return _atomInResidue(network, plus ? next : own, atom.name);
-    };
+    { return _resolveLabel(network, electrophile, nucleophile, atomof, label, said); };
 
     unsigned broken = 0;
     unsigned morsed = 0;
     for (const io::ReactionBreak & declared : _rule.breaks)
     {
-        const int a = resolve(declared.first);
-        const int b = resolve(declared.second);
+        int a = resolve(declared.first);
+        int b = resolve(declared.second);
+        // A BREAK NAMES A BOND, so its two atoms are bonded to each other by
+        // definition -- and that is what lifts an ambiguity the residue lookup
+        // cannot. A peptide hydrolysis has to name the amide nitrogen of the
+        // NEXT residue, but the carbonyl's own residue has an N too, two bonds
+        // away, and the residue lookup finds THAT one. So when the pair that
+        // comes back is not bonded, both labels are resolved again by the
+        // chemical rule, and the result is kept only if that pair IS bonded.
+        // Nothing which already found a bonded pair can change.
+        if (a >= 0 && b >= 0 && !network.getParticle(static_cast<unsigned>(a))
+                                     .isInSpringNeighbors(static_cast<unsigned>(b)))
+        {
+            bool again = said;
+            const int a2 = _resolveLabel(network, electrophile, nucleophile, atomof, declared.first, again, true);
+            const int b2 = _resolveLabel(network, electrophile, nucleophile, atomof, declared.second, again, true);
+            if (a2 >= 0 && b2 >= 0 &&
+                network.getParticle(static_cast<unsigned>(a2)).isInSpringNeighbors(static_cast<unsigned>(b2)))
+            {
+                logging::info("Reaction '%s': BREAK %s %s resolved to a pair that is NOT bonded, so both were "
+                              "resolved chemically instead -- a BREAK names a bond, and these two are bonded.",
+                              _rule.name.c_str(), declared.first.c_str(), declared.second.c_str());
+                a = a2;
+                b = b2;
+                said = again;
+            }
+        }
         if (a < 0 || b < 0)
         {
             logging::warning("Reaction '%s': BREAK %s %s -- one of the two is absent from this pair's residues, so "
@@ -1897,6 +2060,111 @@ void Reaction::_reportStroke(const SpringNetwork & network, const Bond & bond) c
 // conservative means a genuine two-length potential V(r_break, r_form) whose
 // derivative with respect to r_form is a real force -- the next step if this
 // one earns it.
+// THE JUNCTION FADES WITH THE BROKEN BOND'S OWN ORDER, and without this a
+// Morse'd BREAK frees nothing. The mesh springs every pair across the bond, so
+// the 1-3 pairs of the valence angles that used it as a leg still tie the two
+// sides together -- (degree of a - 1) + (degree of b - 1) of them. The engine
+// used to only REPORT them ("N other spring(s) still hold these two atoms"):
+// measured on a soup where the made bond carried a well of 2.00 kJ/mol, which is
+// 0.8 kT and should open on contact, all four bonds held at 1.36 +/- 0.05 A and
+// never passed 1.76. Once the junction fades the same well let them go to
+// 4.3-16.6 A.
+//
+// WHAT FADES IS THE STIFFNESS AND NOT THE DEPTH, and that is forced. A shallow
+// well is a NARROW one, alpha = sqrt(k/2De): at 2 kJ/mol it is 12.75 A-1 and flat
+// within 0.08 A, so for a 1-3 pair to let go over an angstrom it would need alpha
+// near 1.5 and hence De near 145 kJ/mol -- DEEPER than the bond it is meant to
+// release. So the spanning springs keep their rest lengths and have their
+// stiffness scaled by u = exp(-alpha.dr) of the broken bond: 1 while it sits at
+// its minimum, 0 once it is gone. An angle whose bond has gone is not an angle.
+//
+// The energy this moves is NOT conservative -- scaling a stiffness is not work --
+// so it is accumulated and reported rather than hidden, the same concession
+// COUPLE makes for a coupling it fits rather than derives.
+void Reaction::_fadeJunction(SpringNetwork & network, Bond & bond)
+{
+    if (bond.morsed.empty())
+        return;
+
+    Spring & broken = network.getSpring(bond.morsed.front());
+    broken.computeLength();
+    const float dr = broken.getLength() - broken.getEquilibrium();
+    const float order = dr <= 0.0f ? 1.0f : exp(-broken.getMorseAlpha() * dr);
+
+    if (bond.spanning.empty())
+    {
+        // THE JUNCTION IS THE ANGLES BUILT ON THIS BOND, and residues are the
+        // wrong way to find them: 092's rupture, BREAK PG O3B, is INSIDE the
+        // nucleotide, so a residue test would never fire on the one reaction
+        // that needs it most. An angle that used the bond as a leg is X-a-b or
+        // a-b-Y, and the mesh gives each of those a 1-3 pair -- X to b, and a to
+        // Y. That is (degree of a - 1) + (degree of b - 1) springs, which is
+        // exactly the count this tree measured off line.
+        const unsigned a = static_cast<unsigned>(broken.getParticle1().getId());
+        const unsigned b = static_cast<unsigned>(broken.getParticle2().getId());
+        const unsigned ends[2] = {a, b};
+        const unsigned far[2] = {b, a};
+        std::set<unsigned> seen;
+        for (unsigned i = 0; i < 2; ++i)
+            for (const auto & entry : network.getParticle(ends[i]).getSpringNeighbors())
+            {
+                if (entry.first == far[i] || entry.second == nullptr)
+                    continue;   // that is the broken bond itself
+                // entry.first is X, a neighbour of ends[i]; the 1-3 pair the
+                // angle X-ends[i]-far[i] produces is the spring X to far[i].
+                // KEPT IN A LOCAL, because getSpringNeighbors() returns the map
+                // BY VALUE: searching the temporary directly left the iterator
+                // dangling the moment the expression ended, and three tests
+                // segfaulted on the step the reaction fired.
+                const auto neighbours = network.getParticle(entry.first).getSpringNeighbors();
+                const auto across = neighbours.find(far[i]);
+                if (across == neighbours.end() || across->second == nullptr)
+                    continue;
+                if (seen.insert(static_cast<unsigned>(across->second->getId())).second)
+                {
+                    bond.spanning.push_back(static_cast<unsigned>(across->second->getId()));
+                    bond.spanningstiffness.push_back(across->second->getStiffness());
+                }
+            }
+        if (bond.spanning.empty())
+            return;
+        logging::info("Reaction '%s': %zu spring(s) join a neighbour of one end to the other end, and they will "
+                      "fade with the broken bond's order. Without this the bond goes slack and they hold the two "
+                      "sides together anyway -- which is why a leaving group did not actually leave. They are the "
+                      "1-3 pairs of the angles built on this bond PLUS whatever the mesh conflates with them: it "
+                      "records no difference between a bond and a 1-3 pair, so a neighbour here can already be a "
+                      "1-3 partner and the count runs above the (degree-1)+(degree-1) a covalent graph would give "
+                      "-- 8 against 4 on 1QRA's rupture, measured.",
+                      _rule.name.c_str(), bond.spanning.size());
+    }
+
+    for (size_t k = 0; k < bond.spanning.size(); ++k)
+    {
+        Spring & spring = network.getSpring(bond.spanning[k]);
+        const float was = spring.getStiffness();
+        const float now = bond.spanningstiffness[k] * order;
+        if (was == now)
+            continue;
+        spring.computeLength();
+        const float d = spring.getLength() - spring.getEquilibrium();
+        bond.faded += 0.5 * static_cast<double>(was - now) * static_cast<double>(d) * static_cast<double>(d);
+        spring.setStiffness(now);
+    }
+
+    // AND IT IS SAID WHEN THE JUNCTION HAS LET GO, once. Nothing else reports it:
+    // getNumberOfBonds() is _bonds.size() and no entry is ever removed, so the
+    // "bonds formed" line counts formations and cannot fall.
+    if (!bond.undone && order < 0.1f)
+    {
+        bond.undone = true;
+        logging::info("Reaction '%s': the broken bond's junction has LET GO -- its order is down to %.3f, so the "
+                      "%zu spring(s) across it are down to %.1f %% of their stiffness. The fading has moved %.2f "
+                      "kJ.mol-1, which no force did work for.",
+                      _rule.name.c_str(), static_cast<double>(order), bond.spanning.size(),
+                      100.0 * static_cast<double>(order), bond.faded);
+    }
+}
+
 void Reaction::_advanceCoupling(SpringNetwork & network, Bond & bond) const
 {
     if (bond.driver < 0 || bond.morsed.empty())
@@ -1950,6 +2218,7 @@ void Reaction::_advanceRamps(SpringNetwork & network, unsigned iteration)
         // rest of the way -- which is forcing, the thing this design refuses.
         if (bond.placed)
             _stiffenArrived(network, bond, iteration);
+        _fadeJunction(network, bond);
         if (iteration > bond.step + _ramp)
         {
             _stiffenArrived(network, bond, iteration);
