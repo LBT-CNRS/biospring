@@ -111,6 +111,7 @@ class Reaction
         // The atom the BREAK names on the leaving side, so PLACE knows which
         // way the fragment departs. -1 when no BREAK resolved.
         int leavingatom = -1;
+        bool placed = false;   // PLACE moved this bond's group into the product
         int driver = -1;
         double coupled = 0.0;            // kJ.mol-1, cumulative
         bool released = false;
@@ -215,7 +216,7 @@ class Reaction
     void _advanceCoupling(SpringNetwork & network, Bond & bond) const;
     // Moves the electrophile's own group to the product geometry at the firing
     // step. The only mechanism measured to let a reaction complete.
-    void _placeProduct(SpringNetwork & network, unsigned electrophile, unsigned nucleophile,
+    void _placeProduct(SpringNetwork & network, Bond & bond, unsigned electrophile, unsigned nucleophile,
                        unsigned leaving) const;
 
     // Reads every term the network computes. Static because it asks the network

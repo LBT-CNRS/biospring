@@ -950,7 +950,7 @@ void Reaction::_form(SpringNetwork & network, unsigned electrophile, unsigned nu
     // PLACED BEFORE THE TORSIONS AND THE 1-4 SET, which are both derived from
     // the geometry: moving the group first means they are built on the product.
     if (_rule.place >= 0.0 && bond.leavingatom >= 0)
-        _placeProduct(network, electrophile, nucleophile, static_cast<unsigned>(bond.leavingatom));
+        _placeProduct(network, bond, electrophile, nucleophile, static_cast<unsigned>(bond.leavingatom));
     else if (_rule.place >= 0.0)
         logging::warning("Reaction '%s': PLACE needs a BREAK to know which way the fragment departs, and none "
                          "resolved on this pair.", _rule.name.c_str());
@@ -1301,7 +1301,7 @@ void Reaction::_reportSpanning(const SpringNetwork & network, unsigned a, unsign
 // VELOCITIES OF THE MOVED ATOMS ARE ZEROED, as SF2MD does for the same reason:
 // a jump the integrator did not make leaves the old momenta pointing at the old
 // geometry, and keeping them is an anomalous kinetic energy.
-void Reaction::_placeProduct(SpringNetwork & network, unsigned electrophile, unsigned nucleophile,
+void Reaction::_placeProduct(SpringNetwork & network, Bond & bond, unsigned electrophile, unsigned nucleophile,
                              unsigned leaving) const
 {
     const float TETRAHEDRAL = 109.47f;      // deg
@@ -1374,8 +1374,19 @@ void Reaction::_placeProduct(SpringNetwork & network, unsigned electrophile, uns
     {
         for (const auto & entry : network.getParticle(atom).getSpringNeighbors())
         {
-            if (entry.second == nullptr || movedset.count(entry.first) == 0)
-                continue;   // one end outside: it spans the boundary, leave it
+            if (entry.second == nullptr)
+                continue;
+            // SPRINGS THAT SPAN THE CUT ARE RE-RESTED TOO, and that is where the
+            // recoil lives. Leaving them was tried and measured: re-resting only
+            // the group's own seven springs released 5.87 kJ/mol while the spring
+            // term still rose by 1093, and the placement was ejected in 40 fs --
+            // the bond reached 1.75 A and sprang to 5.20 while the broken one
+            // closed to 1.36, tighter than its rest length. Those spanning
+            // springs are the 1-3 pairs of angles that CEASE TO EXIST when the
+            // bond goes, which is the Class II warning in Nat. Comput. Mater.
+            // 2025: removing a dissociated bond releases the energy of the 3-
+            // and 4-body terms built on it. An angle whose bond is gone is not
+            // an angle.
             const unsigned id = entry.second->getId();
             if (!seen.insert(id).second)
                 continue;   // the CSR holds each spring from both of its ends
@@ -1393,6 +1404,24 @@ void Reaction::_placeProduct(SpringNetwork & network, unsigned electrophile, uns
                       "lengths, releasing %.2f kJ.mol-1 of strain the mesh would otherwise have held against "
                       "the placement.",
                       _rule.name.c_str(), rerested, released);
+
+    // A PLACED BOND HAS NO RAMP, because a placement IS the arrival. The ramp
+    // rewrites every equilibrium each step from bond.born -- recorded at firing,
+    // BEFORE the placement -- so it undoes the re-resting on the very next step
+    // and then drags a spring that has just been stiffened towards a geometry
+    // 0.6 A away. Measured: the run diverged at step 640 with 3.9e25 kJ/mol of
+    // spring energy. Collapsing born onto target makes the interpolation a
+    // no-op at every t, which leaves the rest of the ramp's work -- releasing
+    // the leaving group, the reports -- exactly as it was.
+    bond.placed = true;
+    for (size_t k = 0; k < bond.born.size(); ++k)
+        bond.born[k] = bond.target[k];
+    for (size_t k = 0; k < bond.leavingborn.size(); ++k)
+        bond.leavingborn[k] = bond.leavingtarget[k];
+    for (size_t k = 0; k < bond.strokeborn.size(); ++k)
+        bond.strokeborn[k] = bond.stroketarget[k];
+    for (size_t k = 0; k < bond.springs.size(); ++k)
+        network.getSpring(bond.springs[k]).setEquilibrium(bond.target[k]);
 
     logging::info("Reaction '%s': product placed -- the centre and its %zu substituent(s) moved %.2f A along the "
                   "apical axis, the new bond set to 1.61 A and the broken one opened to %.2f A. Their velocities "
@@ -1908,6 +1937,19 @@ void Reaction::_advanceRamps(SpringNetwork & network, unsigned iteration)
             bond.gapped = true;
         }
         _advanceCoupling(network, bond);
+        // A PLACED BOND IS CHECKED FOR ARRIVAL EVERY STEP, where one drawn in
+        // slowly is checked only once its ramp is over. A placement puts the
+        // atoms 0.03 A from the target at the firing step, and waiting until the
+        // ramp ended left the new bond held by nothing but a Morse well -- flat
+        // past half an angstrom, which is what makes it break and what makes it
+        // a poor latch. Measured: the bond reached 1.64 A and drifted out to
+        // 3.19 +/- 0.61 A while the broken one stayed put at 2.21 +/- 0.07.
+        // ONLY for a placed bond, though. Mid-ramp, a bond being drawn in can
+        // sit within the arrival window of an equilibrium that is still moving,
+        // and stiffening there would hand the ramp a stiff spring to drag the
+        // rest of the way -- which is forcing, the thing this design refuses.
+        if (bond.placed)
+            _stiffenArrived(network, bond, iteration);
         if (iteration > bond.step + _ramp)
         {
             _stiffenArrived(network, bond, iteration);

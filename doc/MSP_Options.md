@@ -690,9 +690,10 @@ it.
 says nothing about the other springs on the same two atoms. `-rigidbody` puts a spring across every
 valence angle as well as every bond, so the 1-3 pairs of the angles that used the broken bond as a
 leg still tie the two sides together -- `(degree of a - 1) + (degree of b - 1)` of them, four on
-this rupture, holding up to **210 kJ/mol** against 4 to 16 for the control. They are a RESTRAINT and
-not a leak: nothing deletes them and their energy stays in the potential. They are why a leaving
-group does not actually leave.
+this rupture, holding up to **210 kJ/mol** against 4 to 16 for the control. Nothing deletes them and
+their energy stays in the potential, so they are not a leak -- but calling them a mere restraint was
+wrong, and `PLACE` below is what measured it: they are the single reason a placed product springs
+back. An angle whose bond is gone is not an angle.
 
   **A bond the declared energy cannot close stays open, and the engine says by how much.** This is
 the honest outcome and it is a result about the reaction, not a failure: 30.5 kJ/mol spread over
@@ -736,6 +737,84 @@ single **flat** membrane BioSpring has always had -- mid-plane `z = 0`, normal `
 `z0 = 15.75 A` -- and biospring **warns** which geometry it fell back to, because the term's name
 does not tell you where the bilayer is. Every `.msp` written before this key therefore reads the
 same; the warning is the only new output.
+
+### Placing the product: `PLACE <departure>`
+
+  **A reaction can be geometrically impossible while being energetically favourable, and on a
+hydrolysis it is.** What holds an attacking oxygen 3 A from the phosphorus it is to bond to is the
+12-6, not the mesh: there is a steric minimum right there, and every method that tries to pull the
+atom in alone stops at it. Measured on 1QRA with the reacting pair excluded exactly as the reaction
+excludes it, moving that one oxygen to the product's 1.61 A costs **2544 kJ/mol** along the apical
+axis and 6048 along the direction it actually sits (16.3 degrees off), its worst neighbour being an
+oxygen OF THE PHOSPHATE ITSELF at 1.86 A where a real phosphate has 2.5. The destination is
+occupied, so no amount of declared energy, and no well of any depth, will put an atom there.
+
+  Moving the whole group is a different question, and the answer is a window:
+
+| departure | P-O3B | steric | worst neighbour |
+|---|---|---|---|
+| 0.00 A | 1.65 A | 390.9 kJ/mol | 2.30 A |
+| 0.30 A | 1.95 A | 70.5 kJ/mol | 2.59 A |
+| **0.60 A** | **2.25 A** | **-4.9 kJ/mol** | Lys16 at 2.64 A |
+| 1.00 A | 2.65 A | 71.2 kJ/mol | 2.33 A |
+| 1.40 A | 3.05 A | 808.7 kJ/mol | Thr35 at 1.23 A |
+| reactant | 1.65 A | **+481.0 kJ/mol** | |
+
+  So `PLACE <departure>` moves the electrophile's group -- the centre, the atoms bonded to it except
+the one `BREAK` names, and the nucleophile -- to a free tetrahedral centre displaced along the
+apical axis by `departure` angstroms. The geometry is hardcoded for a tetrahedral centre exactly as
+the peptide-plane reference is for a peptide bond, and for the same reason: a `.bi.ff` carries force
+constants and torsions and no equilibrium lengths at all. **The moved atoms' velocities are zeroed**,
+because a jump the integrator did not make leaves momenta pointing at the old geometry; SF2MD
+(bioRxiv 2021) does the same for its released phosphate, and builds its product geometry with QM/MM
+for want of a classical way to do it.
+
+  **The group's own springs are re-rested to where they now are, the ones that span the cut
+included, and that half is not optional.** Re-resting only the springs INTERNAL to the group
+released 5.87 kJ/mol while the spring term still rose by 1093, and the placement was ejected in
+40 fs: the new bond reached 1.75 A, the closest any other method got, and sprang out to 5.20 while
+the broken one closed to 1.36 A, tighter than its own rest length. Including the spanning 1-3 pairs
+releases 1113.14 kJ/mol instead, and the surface gap goes from +289 kJ/mol to **-738.65**. This is
+the Class II warning in *Nat. Comput. Mater.* 2025 -- removing a dissociated bond releases the energy
+of the 3- and 4-body terms built on it -- arriving from the other direction.
+
+  **A placed bond has no ramp**, because a placement IS the arrival: the ramp rewrites every rest
+length each step from the value recorded BEFORE the placement, which undoes the re-resting on the
+next step and then drags a freshly stiffened spring towards a geometry 0.6 A away. Measured:
+divergence at step 640 with 3.9e25 kJ/mol of spring energy. A placed bond is also checked for
+arrival every step rather than once its ramp is over, since it arrives immediately; a bond drawn in
+slowly keeps the old behaviour, because mid-ramp it can sit inside the arrival window of an
+equilibrium that is still moving, and stiffening there would hand the ramp a stiff spring to drag
+the rest of the way.
+
+  Measured end to end, over the 200 frames of a 2 ps run, on two proteins and two nucleotides:
+
+| | Ras / GTP | actin / ATP |
+|---|---|---|
+| new bond | 1.78 +/- 0.09 A | 1.76 +/- 0.04 A |
+| below 2.0 A | 98 % of the film | 100 % of the film |
+| scissile bond | 2.27 +/- 0.07 A | 2.25 +/- 0.05 A |
+| erased | 1.07 kJ/mol | -- |
+
+  **What the gap does NOT measure is the chemistry.** On Ras the placement drops the potential by
+738.65 kJ/mol and on actin by 17.85, and the whole difference is steric: -807 against -224. The
+difference between the inputs is that actin's was energy-minimised and 1QRA's is a raw crystal
+carrying +481 kJ/mol of steric strain around its gamma phosphate. On a clean input a placement costs
+very nearly NOTHING, which is the honest reading of the mechanism: it puts the system in the
+product's geometry without offering it energy, and what the chemistry is worth stays to be declared
+separately, through the depth of the wells and their asymmetry.
+
+### Coupling the two wells: `COUPLE`
+
+  `COUPLE` scales the depth of every well `BREAK` opened by `1 - exp(-alpha.dr)` of the bond being
+formed, so the old bond weakens as the new one closes. That quantity is the bond order ReaxFF
+computes and the thing EVB puts off its diagonal, and here it is **useless as a starter and useful as
+a finisher**. The arithmetic says why: at the 2 A a new bond still has to cross, `exp(-2.1 x 2)` is
+0.015, so the well to be undone keeps 98.5 % of its depth, and the engine duly reports "the coupling
+moved -0.00 kJ/mol". After a `PLACE`, with the new bond at 1.61 A, the same record moved **-119.23
+kJ/mol**. The energy is not conservative -- scaling a depth is not work -- so the engine reports the
+amount rather than hiding it, which is the same concession EVB makes for a coupling it fits rather
+than derives.
 
 ### The `.memb` file: a membrane is a formula, not a shape
 
