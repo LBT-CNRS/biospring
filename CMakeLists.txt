@@ -192,7 +192,6 @@ set(BIOSPRING_CORE_SOURCES
     src/IO/PDBReader.cpp
     src/IO/PDBTrajectoryWriter.cpp
     src/IO/PDBWriter.cpp
-    src/IO/PeptideSiteRuleReader.cpp
     src/IO/PQRReader.cpp
     src/IO/PQRWriter.cpp
     src/IO/ReactionRuleReader.cpp

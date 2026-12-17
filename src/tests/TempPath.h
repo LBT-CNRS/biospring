@@ -17,7 +17,7 @@ namespace tests
 // reason is real: the name it returns is not reserved, so anything may claim
 // the path between the call and the open. mkstemp fixes that by creating the
 // file, but it cannot place anything AFTER its random part, and these tables
-// are chosen by their extension -- a reader keys on .hbond, .rbody or .psite --
+// are chosen by their extension -- a reader keys on .hbond or .rbody --
 // so the suffix is not decoration.
 //
 // Uniqueness here comes from a random 64-bit draw plus a counter, so repeated

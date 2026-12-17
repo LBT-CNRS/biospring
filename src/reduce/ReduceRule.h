@@ -46,7 +46,7 @@ class ReduceRule
     // A positional rule keeps the grain NAME of the interior rule it replaces
     // -- a terminal alanine's nitrogen is still "AN" -- because that name is
     // the particle's identity for every file keyed on it: the .hbond donor and
-    // acceptor tables, the .psite peptide sites, and the reverse lookup that
+    // acceptor tables and the reverse lookup that
     // resolves a .rbody or .bi.ff atom name onto a renamed particle
     // (RigidBodyBuilder::_translate). Renaming the terminal grains would drop
     // every terminal residue out of all four, silently.

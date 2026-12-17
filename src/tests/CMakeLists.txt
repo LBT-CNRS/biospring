@@ -106,7 +106,6 @@ set(TEST_MODULES
     HydrogenBondAssignment
     Reaction
     Scale14
-    PeptideSite
     StaticBondBuilder
     Vector3f
     XTCTrajectoryWriter
