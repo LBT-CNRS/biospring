@@ -3422,6 +3422,16 @@ void SpringNetworkOpenCL::_displayFrameData()
 	biospring::logging::info("Step: %5d", _nbiter);
 	biospring::logging::info("Framerate: %5.2f", _framerate);
 	biospring::logging::info("Kinetic energy: %5.2f kJ.mol-1", _energies.kinetic);
+	// The temperature the run is ACTUALLY at, which the CPU prints on this
+	// line and this display did not. It is the number a long all-atom run is
+	// judged on -- 079 holds 0.25 fs and reads its thermostat, 080 the same --
+	// and without it a GPU log says only that the kinetic energy is some large
+	// number, which cannot be compared to a setpoint. Nothing new is computed:
+	// getInstantaneousTemperature() divides _energies.kinetic, which
+	// _computeEnergiesFromDeviceState() has just filled, by the dynamic
+	// particle count, so it is the CPU's number from the CPU's inputs.
+	biospring::logging::info("Temperature: %5.1f K over %zu integrated particles",
+	                         getInstantaneousTemperature(), _dynamicparticules.size());
 	if (isSpringEnabled())
 		{
 		biospring::logging::info("Spring energy: %5.2f kJ.mol-1", _energies.spring);
@@ -3457,6 +3467,19 @@ void SpringNetworkOpenCL::_displayFrameData()
 		if (!_config.hbond.log.empty())
 			dumpHydrogenBonds(_config.hbond.log, _nbiter);
 		}
+	// The reaction, which runs on this path -- idleRun() calls
+	// _reaction.update() on the positions this step synced back -- and said
+	// nothing about itself. A GPU run of 079 or 080 therefore reported no bond
+	// count, no closest approach and no angular weight, so a run that formed
+	// nothing could not say WHICH of the two criteria it was failing: exactly
+	// what those two examples are run to find out. Same wording and same place
+	// as SpringNetwork::_displayFrameData, so the two logs line up.
+	if (isReactionEnabled())
+		biospring::logging::info("Peptide bonds formed: %u; closest candidate %5.2f A (forms below %5.2f), "
+		                         "best angular weight %5.3f (needs %5.3f)",
+		                         _reaction.getNumberOfBonds(), _reaction.getClosestApproach(),
+		                         _reaction.getDistanceCriterion(), _reaction.getBestWeight(),
+		                         _reaction.getWeightCriterion());
 	// Measurements rather than energies, and the ones an IMPALA run is read on.
 	if (isInsertionVectorEnabled() && _insertionVector)
 		{
