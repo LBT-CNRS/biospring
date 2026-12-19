@@ -55,7 +55,35 @@ FREEROTOR W
 PAIR     PG    W
 DISTANCE 4.20
 WEIGHT   0.80
-DWELL    10
+#THE DWELL IS A DURATION AND IT IS COUNTED IN STEPS, so its value only means
+#something against a timestep: 80 steps at 0.25 fs are 20 fs. Two measurements
+#bound it.
+#  THE FLOOR is the fastest oscillation a network of this kind has. Measured on
+#  094's glycine network at k = 650, thermostat and viscosity off, over 4 ps:
+#  the N-H coordinate rings with a period of 15.6 fs by its spectrum and 15.0 fs
+#  by the interval between successive maxima, and every other coordinate
+#  measured carries slower collective modes, 43 to 65 fs. A dwell under about
+#  15 fs therefore samples an instant and not a geometry. (An earlier version of
+#  this comment took 6.04 fs from the two-body formula 2*pi*sqrt(mu/k). That
+#  formula does not apply: in a rigid-body mesh every atom is held by several
+#  springs at once, so the period has to be measured.) BELOW THE FLOOR IT IS NOT
+#  ONLY THE CRITERION THAT SUFFERS, and that is measured too: on 092's product-
+#  placing arm, same network, same seed, nothing but this number changed, a dwell
+#  of 10 steps fires at step 10 and the integration dies at step 5320 with a
+#  non-finite position, writing 134 of its 200 frames, while a dwell of 80 fires
+#  at step 80 and runs all 8000 steps to a product that is bonded to the
+#  phosphorus with one proton left. Firing on a geometry held 2.5 fs leaves the
+#  network somewhere it cannot integrate.
+#  THE CEILING is how long the geometry is actually held, and it is short. On
+#  1QRA the catalytic water keeps its apical approach continuously from step 0
+#  for between 160 and 400 steps -- 40 to 100 fs: the reaction fires at exactly
+#  the dwell for 24, 40, 80 and 160 steps, and never fires at 400, nor at 800
+#  over the 20000 steps of 092's own run.
+#So the window is 15 fs to about 40 fs and 20 fs sits inside it. Above the floor
+#the dwell IS this model's activation criterion -- a long one encodes a barrier
+#-- and it is kept near the floor here because the barrier this reaction climbs
+#is the enzyme's business, and the enzyme is in the network.
+DWELL    80
 FREE     W
 REPEAT   0
 

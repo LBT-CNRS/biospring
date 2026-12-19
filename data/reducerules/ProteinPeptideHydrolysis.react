@@ -41,9 +41,27 @@ PAIR     E     W
 #its oxygen reaches the carbon from further out.
 DISTANCE 3.50
 WEIGHT   0.80
-#Held for 800 steps, as the formation is. The dwell IS this model's activation
-#criterion -- there is no barrier to climb -- so the two reactions are given the
-#same one rather than a number that would quietly make one of them faster.
+#Held for 800 steps, which at 096's 1.00 fs timestep is 0.8 ps. The dwell IS
+#this model's activation criterion -- there is no barrier to climb -- and this
+#reaction is the one place where a LONG one is the chemistry. An uncatalysed
+#peptide bond does not hydrolyse: its half-life in neutral water is of the order
+#of four centuries (Radzicka & Wolfenden). A protease is what makes it happen,
+#and no protease is modelled in a soup of free amino acids, so the rule has to
+#refuse there. It does, and 096's README measures exactly how: the two geometric
+#criteria are met over and over -- 2.92 A against a 3.50 A threshold, angular
+#weight 0.996 to 0.999 against 0.80 -- and what is missing is holding that
+#position for 800 consecutive steps.
+#MEASURED, and this is why the number is back where it was: lowered to 200 steps
+#the rule fires, at step 6915 of 096's soup, on the one amide the soup contains.
+#That is a peptide bond hydrolysing spontaneously in water with no enzyme in
+#sight, so 200 is not a stricter gate that happens to work -- it is the wrong
+#chemistry. Swept, the threshold sits between 200 and 400 steps: the rule fires
+#at 100 (step 5110) and at 200 (step 6915) and is silent at 400, so 800 keeps a
+#factor of two of margin above the last value that would be wrong.
+#Unlike every other rule here the value is NOT set near the floor of
+#15 fs (the fastest oscillation a k = 650 network has, measured on 094's
+#network over 4 ps, N-H at 15.6 fs by spectrum and 15.0 fs between maxima):
+#here the barrier is real and the dwell is what stands in for it.
 DWELL    800
 FREE     W
 REPEAT   0
