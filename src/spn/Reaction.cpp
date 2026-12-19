@@ -2110,6 +2110,35 @@ void Reaction::_fadeJunction(SpringNetwork & network, Bond & bond)
             {
                 if (entry.first == far[i] || entry.second == nullptr)
                     continue;   // that is the broken bond itself
+                // X HAS TO BE BONDED TO THIS END, and not merely sprung to it.
+                // An angle X-a-b needs X-a to be a BOND; the mesh records no
+                // difference between a bond and a 1-3 pair, so without this test
+                // X can already be a's 1-3 partner and the "1-3 pair across"
+                // taken below is then a 1-4 relationship that no angle built.
+                // Measured on 1QRA's rupture, BREAK PG O3B: the untested loop
+                // collects 8 springs where the covalent graph gives
+                // (degree PG - 1) + (degree O3B - 1) = 3 + 1 = 4.
+                //
+                // WHAT THAT COSTS, measured with one ras.nc copied into both
+                // arms so nothing but this test differs: the fading moves
+                // 141.06 kJ/mol without it and 32.91 with it. The excess is not
+                // conservative and no force does work for it, so without the
+                // test this channel outweighs the 73.7 kJ/mol Morse well it
+                // belongs to and is 4.6 times the 30.5 kJ/mol of declared
+                // reaction free energy -- the dominant term in the budget was a
+                // counting artefact. It is network-dependent (12.99 kJ/mol on
+                // actin, the only network the fading was first measured on), so
+                // it has to be re-measured per network, never extrapolated.
+                //
+                // The PRODUCT GEOMETRY is NOT the argument for this test, and an
+                // earlier note claiming the 8-spring path destroyed it was
+                // confounded: those two numbers came from ras.nc files built at
+                // different times, and 092's protonation step places 1742 of
+                // its 3321 atoms differently on every make prep, up to 2.36 A.
+                // At equal network both paths reach a product bonded to the
+                // phosphorus with one proton left (PG-O 1.72 A against 1.77).
+                if (!isRealBond(network, entry.first, ends[i]))
+                    continue;
                 // entry.first is X, a neighbour of ends[i]; the 1-3 pair the
                 // angle X-ends[i]-far[i] produces is the spring X to far[i].
                 // KEPT IN A LOCAL, because getSpringNeighbors() returns the map
@@ -2128,13 +2157,13 @@ void Reaction::_fadeJunction(SpringNetwork & network, Bond & bond)
             }
         if (bond.spanning.empty())
             return;
-        logging::info("Reaction '%s': %zu spring(s) join a neighbour of one end to the other end, and they will "
-                      "fade with the broken bond's order. Without this the bond goes slack and they hold the two "
-                      "sides together anyway -- which is why a leaving group did not actually leave. They are the "
-                      "1-3 pairs of the angles built on this bond PLUS whatever the mesh conflates with them: it "
-                      "records no difference between a bond and a 1-3 pair, so a neighbour here can already be a "
-                      "1-3 partner and the count runs above the (degree-1)+(degree-1) a covalent graph would give "
-                      "-- 8 against 4 on 1QRA's rupture, measured.",
+        logging::info("Reaction '%s': %zu spring(s) are the 1-3 pairs of the valence angles built on this bond, and "
+                      "they will fade with its order. Without this the bond goes slack and they hold the two sides "
+                      "together anyway -- which is why a leaving group did not actually leave. Each end contributes "
+                      "(its degree - 1) of them and the degree counts BONDED neighbours only: the mesh records no "
+                      "difference between a bond and a 1-3 pair, so a neighbour that is merely sprung to this end is "
+                      "already its 1-3 partner and the pair across from it belongs to no angle. 1QRA's rupture gives "
+                      "4 with that test and gave 8 without it.",
                       _rule.name.c_str(), bond.spanning.size());
     }
 
