@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "configuration/Configuration.hpp"
+#include "forcefield/energy/hydrogenbond.hpp"
 #include "spn/Reaction.h"
 #include "spn/SpringNetwork.h"
 // For the one test below that checks the device survives a bond forming with
@@ -1228,4 +1229,64 @@ TEST(PeptideBond, NothingFadesWithoutADissociationEnergy)
     const auto now = after.find(idx.o);
     if (now != after.end())
         EXPECT_FLOAT_EQ(now->second->getStiffness(), was) << "it faded without a dissociation energy";
+}
+
+// THE AMINE'S DIRECTION, which decides whether the gate's own threshold can be
+// met at all. A nitrogen is placed at the origin with three bonds on three of
+// the four tetrahedral directions, and the carbonyl carbon exactly on the
+// fourth -- the lone pair, the chemically correct Burgi-Dunitz approach. The
+// factor is max(cos, 0)^2 of the angle between the site's direction and the
+// partner, so the three declarations have exact ceilings:
+//
+//   one antecedent    away from CA alone, 70.53 deg off the doublet   -> 1/9
+//   two antecedents    their bisector,     54.74 deg off              -> 1/3
+//   three antecedents  the doublet itself, 0 deg off                  -> 1
+//
+// 1/9 = 0.1111 is BELOW the 0.500 that 077, 079, 080, 093, 094 and 096 all
+// ask of the product of two ends, so the one-antecedent form made its own
+// threshold unreachable. Measured on 077's pre-attack pair, which is 1VY4's:
+// we 0.8211 at the carbonyl, wn 0.2012 at the amine, product 0.1652.
+//
+// Note which way the error runs: the carbon of that real pair sits 63.35 deg
+// off the CA->N axis where the doublet points at 70.53, so under one antecedent
+// the score RISES as the attack leaves the lone pair. The form is not merely
+// strict, it rewards the wrong geometry -- which is why this test asserts the
+// IDEAL attack, not a near one.
+TEST(Reaction, AThirdAntecedentIsTheLonePairAndTheOtherFormsCapTheFactor)
+{
+    spn::SpringNetwork network;
+    const Vector3f tetra[4] = {Vector3f(1.0f, 1.0f, 1.0f), Vector3f(1.0f, -1.0f, -1.0f),
+                               Vector3f(-1.0f, 1.0f, -1.0f), Vector3f(-1.0f, -1.0f, 1.0f)};
+    const auto unit = [](const Vector3f & v) { return v / v.norm(); };
+
+    const unsigned n = place(network, "N", 1, Vector3f(0.0f, 0.0f, 0.0f));
+    const unsigned ca = place(network, "CA", 1, unit(tetra[0]) * 1.47f);
+    const unsigned h1 = place(network, "H", 1, unit(tetra[1]) * 1.01f);
+    const unsigned h2 = place(network, "H2", 1, unit(tetra[2]) * 1.01f);
+    // The electrophile ON the lone pair: the attack this model should score 1.
+    const unsigned c = place(network, "C", 2, unit(tetra[3]) * 3.00f);
+
+    const Vector3f towards = unit(network.getParticle(c).getPosition() - network.getParticle(n).getPosition());
+    const spn::Particle & self = network.getParticle(n);
+    const auto score = [&](int a2, int a3)
+    {
+        const auto s = network.hydrogenBondSite(self, static_cast<int>(ca), a2, spn::Particle::HBOND_LOBES_NONE,
+                                                1.0f, 0.0f, towards, a3);
+        EXPECT_TRUE(s.valid);
+        return forcefield::hydrogen_bond_angular_factor(s.hhat.dot(towards));
+    };
+
+    EXPECT_NEAR(score(-1, -1), 1.0f / 9.0f, 1e-5f) << "away from CA alone is 70.53 deg off the doublet";
+    EXPECT_NEAR(score(static_cast<int>(h1), -1), 1.0f / 3.0f, 1e-5f) << "the bisector is 54.74 deg off";
+    EXPECT_NEAR(score(static_cast<int>(h1), static_cast<int>(h2)), 1.0f, 1e-5f)
+        << "all three bonds place the fourth: the four unit vectors of a tetrahedron sum to zero";
+
+    // AND THE DIRECTION ITSELF, not just its score, because a factor of 1 would
+    // also follow from a direction that happened to be symmetric about the
+    // partner. The three-bond form must BE the lone pair.
+    const auto lone = network.hydrogenBondSite(self, static_cast<int>(ca), static_cast<int>(h1),
+                                               spn::Particle::HBOND_LOBES_NONE, 1.0f, 0.0f, towards,
+                                               static_cast<int>(h2));
+    EXPECT_NEAR(lone.hhat.dot(unit(tetra[3])), 1.0f, 1e-5f);
+    EXPECT_NEAR(lone.l3, 1.01f, 1e-4f) << "the third bond's length is recorded like the other two";
 }

@@ -765,3 +765,50 @@ TEST(ReactionRuleReader, RefusesANegativeDeparture)
     io::ReactionRuleReader reader(file.path());
     EXPECT_DEATH(reader.read(), "cannot be negative");
 }
+
+// THE AMINE'S THREE BONDS. One antecedent aims a site away from a single
+// neighbour, which is right for an apical approach at a phosphorus and wrong
+// for a nitrogen: on a tetrahedral centre the lone pair lies 70.53 deg off that
+// axis, so max(cos, 0)^2 caps a perfect attack at 1/9 -- below the 0.500 this
+// very file's COMPLETE template asks of the product of two ends. Naming all
+// three bonds places the fourth direction exactly, since the four unit vectors
+// of a tetrahedron sum to zero.
+TEST(ReactionRuleReader, ReadsAThirdAntecedentOnASite)
+{
+    ReactionFile file("REACTION r\nPRE\nATOM E C\nATOM EO O E\nATOM N N\nATOM NCA CA N\n"
+                      "ATOM NH H N\nATOM NH2 H2 N\nSITE E EO\nSITE N NCA NH NH2\n"
+                      "PAIR E N\nWEIGHT 0.8\nPOST\nMESH E N\n");
+    io::ReactionRuleReader reader(file.path());
+    reader.read();
+    ASSERT_EQ(reader.rules()[0].sites.size(), 2u);
+    const io::ReactionSite & amine = reader.rules()[0].sites[1];
+    EXPECT_EQ(amine.antecedent, "NCA");
+    EXPECT_EQ(amine.antecedent2, "NH") << "a bare name is an antecedent, not a plane";
+    EXPECT_EQ(amine.antecedent3, "NH2");
+    EXPECT_EQ(amine.lobeMode, 0) << "three bonds are a lone pair, which has no lobe pair";
+}
+
+// A LOBE PAIR AND A LONE PAIR ARE NOT THE SAME CONSTRUCTION, and a file naming
+// both would silently get one of them. A lobe pair is an axis plus a plane its
+// two lobes sit off -- what a carbonyl carbon's two pi* faces are; a lone pair
+// is the bond that is NOT there, which only the bonds that are can place.
+TEST(ReactionRuleReader, RefusesALobePlaneAndAThirdAntecedentOnTheSameSite)
+{
+    ReactionFile file("REACTION r\nPRE\nATOM E C\nATOM EO O E\nATOM N N\nATOM NCA CA N\n"
+                      "ATOM NH H N\nATOM NH2 H2 N\nSITE E EO\nSITE N NCA ^NH:70 NH2\n"
+                      "PAIR E N\nWEIGHT 0.8\nPOST\nMESH E N\n");
+    io::ReactionRuleReader reader(file.path());
+    EXPECT_DEATH(reader.read(), "different constructions");
+}
+
+// The third antecedent is a label like any other, so a name no ATOM declares is
+// a spring to nowhere and has to be refused there too -- the same rule the
+// antecedent and the plane already answer to.
+TEST(ReactionRuleReader, RefusesAThirdAntecedentNoAtomDeclares)
+{
+    ReactionFile file("REACTION r\nPRE\nATOM E C\nATOM EO O E\nATOM N N\nATOM NCA CA N\n"
+                      "ATOM NH H N\nSITE E EO\nSITE N NCA NH NOPE\n"
+                      "PAIR E N\nWEIGHT 0.8\nPOST\nMESH E N\n");
+    io::ReactionRuleReader reader(file.path());
+    EXPECT_DEATH(reader.read(), "which no ATOM declares");
+}

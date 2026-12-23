@@ -158,16 +158,30 @@ void ReactionRuleReader::_parse_line(const std::string & line, size_t line_id)
     }
     else if (keyword == "SITE")
     {
-        if (tokens.size() < 3 || tokens.size() > 4)
-            logging::die("ReactionRuleReader: line %d: SITE expects 2 or 3 tokens, found %d -- "
-                         "'SITE <label> <antecedent> [[~|^]<plane>[:angle]]'",
+        if (tokens.size() < 3 || tokens.size() > 5)
+            logging::die("ReactionRuleReader: line %d: SITE expects 2, 3 or 4 tokens, found %d -- "
+                         "'SITE <label> <antecedent> [[~|^]<plane>[:angle] | <antecedent2> [<antecedent3>]]'",
                          static_cast<int>(line_id), static_cast<int>(tokens.size() - 1));
         ReactionSite site;
         site.label = tokens[1];
         site.antecedent = tokens[2];
-        if (tokens.size() == 4)
+        if (tokens.size() >= 4)
             site.antecedent2 =
                 parse_lobe_spec(tokens[3], site.lobeMode, site.lobeAngle, "ReactionRuleReader", line_id);
+        if (tokens.size() == 5)
+        {
+            // Compared against 0 rather than Particle::HBOND_LOBES_NONE, which
+            // is how ReactionRule.h declares the field, so this reader keeps
+            // needing nothing from spn.
+            if (site.lobeMode != 0)
+                logging::die("ReactionRuleReader: line %d: SITE %s names the lobe plane '%s' AND a third "
+                             "antecedent '%s'. Those are different constructions: a lobe pair is an axis "
+                             "plus a plane its two lobes sit off, a lone pair is the bond that is NOT "
+                             "there. Name '%s' alone, or all three bonded neighbours without a marker.",
+                             static_cast<int>(line_id), site.label.c_str(), tokens[3].c_str(),
+                             tokens[4].c_str(), tokens[3].c_str());
+            site.antecedent3 = tokens[4];
+        }
         rule.sites.push_back(site);
     }
     else if (keyword == "PAIR")
@@ -364,6 +378,8 @@ void ReactionRuleReader::_validate(const ReactionRule & rule, size_t line_id) co
         require(s.antecedent, "SITE's antecedent");
         if (!s.antecedent2.empty())
             require(s.antecedent2, "SITE's plane");
+        if (!s.antecedent3.empty())
+            require(s.antecedent3, "SITE's third antecedent");
     }
     for (const std::string & f : rule.freeLabels)
         require(f, "FREE");

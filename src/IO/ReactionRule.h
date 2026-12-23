@@ -42,6 +42,31 @@ struct ReactionSite
     std::string label;
     std::string antecedent;
     std::string antecedent2;
+    // A THIRD BOND, which is what turns a lone pair from a guess into a
+    // direction. One antecedent aims the site AWAY from that single neighbour:
+    // right for an apical approach at a phosphorus, wrong for an amine. On a
+    // tetrahedral nitrogen the lone pair lies 70.53 deg off the away-from-CA
+    // axis, so max(cos, 0)^2 caps a chemically perfect Burgi-Dunitz attack at
+    // 1/9 = 0.1111 -- below the 0.500 that 077, 079 and 080 all ask for. The
+    // declaration therefore made its own threshold unreachable.
+    //
+    // Measured on 077's own pre-attack pair, which IS 1VY4's (MET Q1076 ->
+    // PHE P1076 at 3.204 A): we 0.8211 at the carbonyl, whose '^' lobes sit at
+    // 105 deg of the C=O axis and are right, wn 0.2012 at the amine, product
+    // 0.1652 against a threshold of 0.500. Worse than a cap: the carbon sits
+    // 63.35 deg off the CA->N axis where an sp3 lone pair points at 70.53, so
+    // the score RISES as the attack leaves the lone pair.
+    //
+    // Name all three bonded neighbours and the direction is the lone pair
+    // exactly, because the four unit vectors of a tetrahedral centre sum to
+    // zero: -(e_CA + e_H1 + e_H2) = e_lp. The same pair's ceiling becomes
+    // 1.0000. An NH3+ has no lone pair at all and three hydrogens will place a
+    // fourth bond, not a direction -- see the amine's own protonation.
+    //
+    // Mutually exclusive with the lobe forms, and the reader refuses both: a
+    // lobe pair is an axis plus a plane the two lobes sit off, a lone pair is
+    // the bond that is NOT there, which only the bonds that are can place.
+    std::string antecedent3;
     int lobeMode = 0;        // ParticleProperties::HBOND_LOBES_*
     float lobeAngle = 62.0f; // deg
 };

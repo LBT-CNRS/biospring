@@ -659,10 +659,11 @@ class SpringNetwork
     {
         bool valid = false;
         Vector3f hhat;     // the direction chosen, unit
-        Vector3f e1, e2;   // the away-directions from antecedent 1 and 2, unit
-        float l1 = 0.0f;   // |self - antecedent1|
-        float l2 = 0.0f;   // |self - antecedent2|, bisector form only
-        float hlen = 0.0f; // |e1 + e2|, bisector form only
+        Vector3f e1, e2, e3; // the away-directions from the antecedents, unit
+        float l1 = 0.0f;     // |self - antecedent1|
+        float l2 = 0.0f;     // |self - antecedent2|, bisector form only
+        float l3 = 0.0f;     // |self - antecedent3|, three-bond form only
+        float hlen = 0.0f;   // |e1 + e2 + e3|, bisector form only
         int lobes = 0;     // ParticleProperties::HBOND_LOBES_*
         float lcos = 1.0f; // cos and sin of the lobe angle
         float lsin = 0.0f;
@@ -677,8 +678,25 @@ class SpringNetwork
     // of the two lobes the bond uses. Shared by the candidate ranking, the log
     // and the force, because a direction computed in three places got fixed in
     // one and kept reporting the old answer in the other two.
+    //
+    // `a3` IS A THIRD BONDED NEIGHBOUR, and it completes a lone pair's direction
+    // rather than approximating it: the four unit vectors of a tetrahedral
+    // centre sum to zero, so the away-directions from all three bonds sum to the
+    // one that is missing. With a1 alone the site aims away from a single
+    // neighbour, which on an amine is 70.53 deg off the lone pair and caps the
+    // angular factor at 1/9; with a1 and a2 it is their bisector, which is 54.74
+    // deg off and caps it at 1/3.
+    //
+    // IT IS A GATE DIRECTION ONLY. The angular FORCE in computeHydrogenBondForces
+    // distributes over e1 and e2 and would need an f3 term to carry a third, so
+    // nothing may both name a3 and take a force from the result. Nothing can
+    // today, and not by luck: only a reaction's SITE record spells a third
+    // antecedent, a reaction scores with this direction and writes no force from
+    // it, and neither a .hbond line nor a Particle carries the column at all.
+    // Giving the hydrogen bond term that column means deriving f3 first and
+    // checking it by finite differences, as the other two forms were.
     HydrogenBondSite hydrogenBondSite(const Particle & self, int a1, int a2, int lobes, float lcos,
-                                      float lsin, const Vector3f & towards) const;
+                                      float lsin, const Vector3f & towards, int a3 = -1) const;
 
     // THE ISOSTERICITY REDUCTION on one candidate or one held bond, with
     // everything its gradient needs. See forcefield/shared/hbond_shared.h for

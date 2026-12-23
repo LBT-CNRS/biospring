@@ -303,7 +303,7 @@ bool SpringNetwork::areHydrogenBonded(size_t a, size_t b) const
 
 SpringNetwork::HydrogenBondSite SpringNetwork::hydrogenBondSite(const Particle & self, int a1, int a2, int lobes,
                                                                float lcos, float lsin,
-                                                               const Vector3f & towards) const
+                                                               const Vector3f & towards, int a3) const
 {
     HydrogenBondSite site;
     if (a1 < 0)
@@ -362,6 +362,21 @@ SpringNetwork::HydrogenBondSite SpringNetwork::hydrogenBondSite(const Particle &
         {
             site.e2 = u2 / site.l2;
             h = h + site.e2;
+        }
+    }
+    // The third bond, summed the same way, which is what makes this the LONE
+    // PAIR and not a bisector: on a tetrahedral centre e1 + e2 + e3 is exactly
+    // the direction of the fourth bond reversed, so h points where the doublet
+    // does. Reached only from a reaction's SITE; see the header on why no force
+    // can see it.
+    if (a3 >= 0)
+    {
+        const Vector3f u3 = self.getPosition() - _particles[static_cast<size_t>(a3)].getPosition();
+        site.l3 = u3.norm();
+        if (site.l3 > 1e-6f)
+        {
+            site.e3 = u3 / site.l3;
+            h = h + site.e3;
         }
     }
     site.hlen = h.norm();

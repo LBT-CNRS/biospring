@@ -433,7 +433,9 @@ void Reaction::setup(SpringNetwork & network, const configuration::ReactionSetti
                              _electrophilename.c_str(), static_cast<double>(_weight));
         if (pointed < _nucleophiles.size() && !freenucleophile)
             logging::warning("Reaction '%s': %zu of %zu %s atoms have no direction, so for those the approach angle "
-                             "at that end is not judged either. Give it a SITE, as 'SITE <label> <antecedent>'.",
+                             "at that end is not judged either. Give it a SITE, as 'SITE <label> <antecedent>' -- "
+                             "and on an amine name all three bonded neighbours, 'SITE <label> <CA> <H> <H2>', "
+                             "since one antecedent aims 70.53 deg off the lone pair and caps the factor at 1/9.",
                              _rule.name.c_str(), _nucleophiles.size() - pointed, _nucleophiles.size(),
                              _nucleophilename.c_str());
     }
@@ -527,6 +529,20 @@ void Reaction::_resolveSites(const SpringNetwork & network)
                     site.cosangle = std::cos(r);
                     site.sinangle = std::sin(r);
                 }
+                else
+                    ++missing;
+            }
+            // THE THIRD BOND, read the same way and judged by the same rule: one
+            // that is not there degrades the direction without invalidating the
+            // site, so an amine the reaction has already taken a proton from
+            // falls back to the bisector rather than vanishing from the scan.
+            if (!declared.antecedent3.empty())
+            {
+                const auto third = nameof.find(declared.antecedent3);
+                const int a3 =
+                    (third == nameof.end()) ? -1 : _atomInResidue(network, _residueof[i], third->second);
+                if (a3 >= 0)
+                    site.antecedent3 = a3;
                 else
                     ++missing;
             }
@@ -842,11 +858,10 @@ unsigned Reaction::update(SpringNetwork & network, unsigned iteration)
                 _dwell.erase(pairKey(e, n));
                 continue;
             }
-            const SpringNetwork::HydrogenBondSite se =
-                network.hydrogenBondSite(pe, ie.antecedent, ie.antecedent2, ie.mode, ie.cosangle, ie.sinangle, vhat);
-            const SpringNetwork::HydrogenBondSite sn =
-                network.hydrogenBondSite(pn, in.antecedent, in.antecedent2, in.mode, in.cosangle, in.sinangle,
-                                         -vhat);
+            const SpringNetwork::HydrogenBondSite se = network.hydrogenBondSite(
+                pe, ie.antecedent, ie.antecedent2, ie.mode, ie.cosangle, ie.sinangle, vhat, ie.antecedent3);
+            const SpringNetwork::HydrogenBondSite sn = network.hydrogenBondSite(
+                pn, in.antecedent, in.antecedent2, in.mode, in.cosangle, in.sinangle, -vhat, in.antecedent3);
             float weight = 1.0f;
             if (se.valid)
                 weight *= forcefield::hydrogen_bond_angular_factor(se.hhat.dot(vhat));

@@ -269,6 +269,10 @@ class Reaction
     {
         int antecedent = -1;
         int antecedent2 = -1;
+        // The third bond, which completes a lone pair instead of approximating
+        // it. -1 everywhere a .psite or a Particle supplies the site, since
+        // neither carries the column.
+        int antecedent3 = -1;
         int mode = 0;       // ParticleProperties::HBOND_LOBES_*
         float cosangle = 1.0f;
         float sinangle = 0.0f;
