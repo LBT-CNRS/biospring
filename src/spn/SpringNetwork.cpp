@@ -1243,7 +1243,9 @@ void SpringNetwork::initRun()
 
 void SpringNetwork::endRun()
 {
-    for (Interactor* interactor : getInteractors()) 
+    _reportNeighborRebuilds();
+
+    for (Interactor* interactor : getInteractors())
     {
         if (interactor != nullptr)
             interactor->stopInteractionThread();
@@ -2420,6 +2422,43 @@ void SpringNetwork::_updateNeighborSearches()
         _nsearch.hbond->update();
 
     _neighborSearchesDirty = false;
+}
+
+// What the grids cost over the run, which is a rebuild count and nothing else.
+//
+// Printed because this is the one cost here that no other output makes visible.
+// A grid that rebuilds at every step instead of every eighth gives the SAME
+// answer -- the list is rebuilt before a pair could be missed, so the energies,
+// the temperature and the trajectory are identical -- and takes several times
+// as long. There is nothing in a log to tell the two apart. The device has
+// reported this since it had lists (see SpringNetworkOpenCL::endRun); the CPU
+// did not, and that is what let 024.NucleosomeCoarseGrain drop from 435 to 129
+// steps/s at step 3100 and stay there for 17000 steps with nothing in its log
+// but one warning about an unrelated particle leaving the field grid.
+void SpringNetwork::_reportNeighborRebuilds() const
+{
+    if (getNeighborSkin() <= 0.0f)
+        return;
+
+    const auto report = [&](const char * name, const NeighborSearch::SearcherPtr & searcher) {
+        if (!searcher)
+            return;
+        // A searcher the run never updated is one the device replaced: the
+        // OpenCL backend builds its own lists and reports them itself, while
+        // these keep the pair count their constructor gave them. Printing that
+        // would read as a list that exists and never has to be rebuilt, which
+        // is the opposite of what it means.
+        if (searcher->update_count() == 0)
+            return;
+        logging::info("Neighbour list %s: rebuilt %lu times over %lu updates, %zu pairs%s", name,
+                      searcher->rebuild_count(), searcher->update_count(), searcher->list_size(),
+                      searcher->list_is_paying() ? "" : " (dropped: not reused enough to pay for itself)");
+    };
+
+    report("steric", _nsearch.steric);
+    report("electrostatic", _nsearch.electrostatic);
+    report("hydrophobic", _nsearch.hydrophobic);
+    report("hbond", _nsearch.hbond);
 }
 
 void SpringNetwork::_resizeNonbondedPairScratch()

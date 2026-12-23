@@ -275,6 +275,10 @@ template <concepts::LocatableContainer ContainerType> class NeighborSearch : pub
     bool _listisvalid = false;
     ListPolicy _listpolicy;
 
+    // Counted for reporting only -- see `rebuild_count`.
+    unsigned long _rebuilds = 0;
+    unsigned long _updates = 0;
+
     // Width of a cell, in the same unit as the cutoff. NOT the search radius:
     // see forcefield/shared/cellgrid_shared.h for why the two are different
     // things and what narrower cells buy. Zero asks for the historical
@@ -387,10 +391,12 @@ template <concepts::LocatableContainer ContainerType> class NeighborSearch : pub
     // otherwise be missed (see `_exceeds_skin`).
     void update()
     {
+        _updates++;
         _listpolicy.step();
         if (!_exceeds_skin())
             return;
 
+        _rebuilds++;
         _build_grid();
         if (_listpolicy.worth_it())
             _build_list();
@@ -407,6 +413,19 @@ template <concepts::LocatableContainer ContainerType> class NeighborSearch : pub
 
     // Whether the list is still judged worth keeping -- see ListPolicy.
     bool list_is_paying() const { return _listpolicy.worth_it(); }
+
+    // How many times `update()` found the drift too large and rebuilt, against
+    // how many times it was called at all.
+    //
+    // Reported at the end of a run because a rebuild is the one cost here that
+    // nothing else makes visible: the answer does not change when a grid
+    // rebuilds at every step instead of every eighth, only the time does, so a
+    // run that quietly falls into that regime looks exactly like a run that
+    // did not. The device has printed this since it had lists; the CPU had no
+    // equivalent, which is what let 024 lose a factor of three for 17000 steps
+    // with nothing in the log but a single unrelated warning.
+    unsigned long rebuild_count() const { return _rebuilds; }
+    unsigned long update_count() const { return _updates; }
 
     // How many pairs the cached list holds, and whether there is one at all.
     // For the tests and for reporting; a searcher with no skin has no list.
@@ -625,6 +644,28 @@ template <concepts::LocatableContainer ContainerType> class NeighborSearch : pub
     // Skipped entirely without a skin: the list would then be exactly the
     // neighbours of this step, rebuilt next step, so it would cost a pass and
     // a copy of itself to save nothing.
+    //
+    // WALKED TWICE, ON PURPOSE, AND IN PARALLEL. A push_back cannot be shared
+    // out: where the next entry goes depends on how many came before it, so
+    // one thread per particle would need the answer before it could write it.
+    // Counting first removes that dependency -- the prefix sum says where each
+    // particle's slice starts, and from there every particle fills its own
+    // slice and nothing else, so the threads never touch the same entry and
+    // the list comes out in index order, entry for entry the list the serial
+    // push_back produced. The device's rebuild is already shaped this way, as
+    // a counting kernel and a filling kernel, for the same reason.
+    //
+    // The second walk is the price, and it is the right one to pay: it doubles
+    // the distance tests and divides the wall time by the thread count, where
+    // the alternative that walks once -- a buffer per thread, concatenated --
+    // holds a second copy of the whole list while it does so. A pair list is
+    // the largest array in the run on a big structure, so that copy is not
+    // affordable where it matters most.
+    //
+    // Measured on 024.NucleosomeCoarseGrain, whose electrostatic grid rebuilds
+    // at every step once a particle leaves the field grid and drifts for the
+    // rest of the run: the serial walk held 76% of the main thread with 15
+    // threads waiting at the barrier.
     void _build_list()
     {
         _listisvalid = false;
@@ -644,28 +685,62 @@ template <concepts::LocatableContainer ContainerType> class NeighborSearch : pub
         _for_each_selected([&](size_t i) { _selected[i] = true; });
 
         const float radius = _search_radius();
+        // Zero for every particle, selected or not, so a particle the grid does
+        // not serve ends up owning an empty slice rather than a broken one.
         _listoffsets.assign(n + 1, 0);
-        _listitems.clear();
 
+        // First pass: how many neighbours each particle has, written one slot
+        // to the right so that the prefix sum below turns counts into starts --
+        // the same counting sort `_build_grid` does over the cells.
+#ifdef OPENMP_SUPPORT
+#pragma omp parallel for schedule(guided)
+#endif
         for (size_t i = 0; i < n; i++)
         {
-            if (_selected[i])
-            {
-                const auto & element = _system->at(i);
-                _for_each_neighbor_cell(concepts::locatable::get_position(element), [&](size_t cell) {
-                    for (size_t slot = _cellstart[cell]; slot < _cellstart[cell + 1]; slot++)
-                    {
-                        const size_t candidate = _cellitems[slot];
-                        if (candidate == i)
-                            continue;
-                        if (measure::distance(element, _system->at(candidate)) < radius)
-                            _listitems.push_back(static_cast<uint32_t>(candidate));
-                    }
-                });
-            }
-            // Written for every particle, selected or not, so a particle the
-            // grid does not serve owns an empty slice rather than a broken one.
-            _listoffsets[i + 1] = _listitems.size();
+            if (!_selected[i])
+                continue;
+
+            size_t count = 0;
+            const auto & element = _system->at(i);
+            _for_each_neighbor_cell(concepts::locatable::get_position(element), [&](size_t cell) {
+                for (size_t slot = _cellstart[cell]; slot < _cellstart[cell + 1]; slot++)
+                {
+                    const size_t candidate = _cellitems[slot];
+                    if (candidate == i)
+                        continue;
+                    if (measure::distance(element, _system->at(candidate)) < radius)
+                        count++;
+                }
+            });
+            _listoffsets[i + 1] = count;
+        }
+
+        for (size_t i = 0; i < n; i++)
+            _listoffsets[i + 1] += _listoffsets[i];
+
+        // Second pass: every particle writes its own slice, at the position the
+        // prefix sum gave it.
+        _listitems.resize(_listoffsets[n]);
+#ifdef OPENMP_SUPPORT
+#pragma omp parallel for schedule(guided)
+#endif
+        for (size_t i = 0; i < n; i++)
+        {
+            if (!_selected[i])
+                continue;
+
+            size_t next = _listoffsets[i];
+            const auto & element = _system->at(i);
+            _for_each_neighbor_cell(concepts::locatable::get_position(element), [&](size_t cell) {
+                for (size_t slot = _cellstart[cell]; slot < _cellstart[cell + 1]; slot++)
+                {
+                    const size_t candidate = _cellitems[slot];
+                    if (candidate == i)
+                        continue;
+                    if (measure::distance(element, _system->at(candidate)) < radius)
+                        _listitems[next++] = static_cast<uint32_t>(candidate);
+                }
+            });
         }
 
         _listisvalid = true;

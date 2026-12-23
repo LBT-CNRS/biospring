@@ -897,6 +897,7 @@ class SpringNetwork
 
     void _excludeProbeFromNeighborSearch(NeighborSearch::Searcher & searcher);
     void _updateNeighborSearches();
+    void _reportNeighborRebuilds() const;
     void _markNeighborSearchesDirty();
     void _syncProbeParticle();
     void _rebuildSpringNeighbors();
