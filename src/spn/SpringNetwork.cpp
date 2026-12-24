@@ -2511,7 +2511,19 @@ void SpringNetwork::_resizeNonbondedPairScratch()
 // A double rather than Kahan: 65 million adds with an ulp of 2.9e-11 leave a
 // worst case of 2e-3 kJ/mol, four orders below anything this reports, and the
 // loop is bound by the scattered write to contribution.target, not by its one
-// add. Compensated summation would buy nothing and cost four flops a pair.
+// add.
+//
+// MEASURED rather than argued, since that last clause is the only reason not to
+// stay in float. On the 70S at 16 A with reactions off, by the slope between a
+// 2-step and a 22-step run: 0.507 s a step accumulating in double, 0.520 s in
+// float, with the repeats spreading +/-0.013 either way. It costs nothing, and
+// nothing in the data got wider -- these are loop locals, the stored energies
+// and every buffer stay float, and the OpenCL kernels are untouched, so no
+// cl_khr_fp64 anywhere. Kahan, the way to keep the float type, would instead
+// cost four flops on a dependency chain three times longer, and would stop
+// working in silence under -ffast-math or -Ofast, (s - sum) - y being
+// algebraically zero. This build carries neither flag today, which is exactly
+// the point: a double depends on nobody.
 //
 // NO FORCE MOVES. The force half of each contribution is still accumulated per
 // particle in float, as it always was: a particle's force is the sum of its own
