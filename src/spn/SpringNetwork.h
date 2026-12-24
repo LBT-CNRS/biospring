@@ -918,7 +918,7 @@ class SpringNetwork
     // the parallel region that filled `scratch`, since two buckets may defer
     // a contribution to the same target particle.
     void _applyNonbondedPairScratch(const std::vector<std::vector<spn::DeferredNonbondedContribution>> & scratch,
-                                     float & energy);
+                                     double & energy);
 
     // ================================================================================
     //

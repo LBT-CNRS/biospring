@@ -104,7 +104,9 @@ void SpringNetwork::_updateInsertionVector()
 // Updates global `_energies.spring` variable.
 void SpringNetwork::computeSpringForces()
 {
-    float springenergy = 0.0f;
+    // Double for the reason _applyNonbondedPairScratch gives: this is one add
+    // per spring into one running total, and the 70S carries 850 043 springs.
+    double springenergy = 0.0;
     _springForceScratch.resize(_dynamicsprings.size());
 
 #ifdef OPENMP_SUPPORT
@@ -128,7 +130,7 @@ void SpringNetwork::computeSpringForces()
         springenergy += spring.getEnergy();
     }
 
-    _energies.spring = springenergy;
+    _energies.spring = static_cast<float>(springenergy);
 }
 
 // The DIHEDRAL family switches gate the tabulated torsions, which is all this
@@ -790,7 +792,7 @@ void SpringNetwork::computeHydrogenBondForces()
         pairEnergyScratch[k] = morse * w;
     }
 
-    float hbond_energy = 0.0f;
+    double hbond_energy = 0.0;
     for (size_t k = 0; k < bonds.size(); ++k)
     {
         if (bonds[k].antecedent >= 0)
@@ -814,16 +816,23 @@ void SpringNetwork::computeHydrogenBondForces()
         hbond_energy += pairEnergyScratch[k];
     }
 
-    _energies.hbond = hbond_energy;}
+    _energies.hbond = static_cast<float>(hbond_energy);}
 
 // Calculate forces that apply on dynamic particles.
 void SpringNetwork::computeParticleForces()
 {
-    float electrostatic_energy = 0.0f;
-    float steric_energy = 0.0f;
-    float imp_energy = 0.0f;
-    float hydrophobic_energy = 0.0f;
-    float hbond_core_repulsion_energy = 0.0f;
+    // Double, like every nonbonded total here: _applyNonbondedPairScratch below
+    // hands these the one-add-per-pair pass, and the reason the width matters is
+    // spelled out at its definition. What they SUM stays float -- the
+    // per-particle energies, about 900 terms each, worth 0.3 kJ/mol on the whole
+    // 70S -- and so do the reported _energies fields, which these are rounded
+    // into once at the end of the step, for 6e-8 of relative error on a number
+    // the log prints to two decimals.
+    double electrostatic_energy = 0.0;
+    double steric_energy = 0.0;
+    double imp_energy = 0.0;
+    double hydrophobic_energy = 0.0;
+    double hbond_core_repulsion_energy = 0.0;
 
     _resizeNonbondedPairScratch();
 
@@ -957,22 +966,24 @@ void SpringNetwork::computeParticleForces()
         p.setPreviousForce();
     }
 
-    _energies.electrostatic = electrostatic_energy;
-    _energies.steric = steric_energy;
-    _energies.imp = imp_energy;
-    _energies.hydrophobic = hydrophobic_energy;
+    _energies.electrostatic = static_cast<float>(electrostatic_energy);
+    _energies.steric = static_cast<float>(steric_energy);
+    _energies.imp = static_cast<float>(imp_energy);
+    _energies.hydrophobic = static_cast<float>(hydrophobic_energy);
     // computeHydrogenBondForces() (called earlier in computeForces(), before
     // this method) already set _energies.hbond to the exclusive engaged-pair
     // energy -- add the always-on core-repulsion contribution on top rather
     // than overwrite it.
-    _energies.hbond += hbond_core_repulsion_energy;
+    _energies.hbond += static_cast<float>(hbond_core_repulsion_energy);
 }
 
 // Update the positions of the particles.
 // Update global `_energies.kinetic` variable.
 void SpringNetwork::updateParticlePositions()
 {
-    float kinetic_energy_particle = 0.0;
+    // Double: one add per dynamic particle, 280 000 of them on the 70S. The
+    // OpenMP reduction clause below keeps its meaning at this width.
+    double kinetic_energy_particle = 0.0;
     // Read once rather than per particle: they are the same for everybody, and
     // the noise is keyed on the particle's own index so two threads never draw
     // the same number.
@@ -1014,7 +1025,7 @@ void SpringNetwork::updateParticlePositions()
             p.resetForce();
         } // omp for loop
     }     // omp parallel
-    _energies.kinetic += kinetic_energy_particle;
+    _energies.kinetic += static_cast<float>(kinetic_energy_particle);
 
     // The spatial grids must follow particle motion. Rebuild them once here,
     // after all particle positions have been integrated for the current step.
@@ -1108,7 +1119,7 @@ void SpringNetwork::_baoabKickDriftBathDrift()
 
 void SpringNetwork::_baoabFinalKick()
 {
-    float kinetic_energy_particle = 0.0f;
+    double kinetic_energy_particle = 0.0;
 #ifdef OPENMP_SUPPORT
 #pragma omp parallel for reduction(+ : kinetic_energy_particle) schedule(static)
 #endif
@@ -1127,7 +1138,7 @@ void SpringNetwork::_baoabFinalKick()
 
         kinetic_energy_particle += p.getKineticEnergy();
     }
-    _energies.kinetic += kinetic_energy_particle;
+    _energies.kinetic += static_cast<float>(kinetic_energy_particle);
 }
 
 void SpringNetwork::computeStep()
@@ -1548,7 +1559,9 @@ float SpringNetwork::computeTorsionForces()
 
     const float PI = static_cast<float>(M_PI);
     const float unit = _ff->getSpringScale() * static_cast<float>(forcefield::GLOBAL_SPRING_FORCE_CONVERT);
-    float energy = 0.0f;
+    // Double, like the other totals: one add per torsion, and the all-atom 70S
+    // carries hundreds of thousands of them. See _applyNonbondedPairScratch.
+    double energy = 0.0;
 
     for (const Torsion & t : _torsions)
     {
@@ -1612,7 +1625,7 @@ float SpringNetwork::computeTorsionForces()
         p3.addForce(F3);
         p4.addForce(F4);
     }
-    return energy;
+    return static_cast<float>(energy);
 }
 
 void SpringNetwork::updateParticleState(unsigned id, bool isStatic) {
@@ -2482,8 +2495,30 @@ void SpringNetwork::_resizeNonbondedPairScratch()
         bucket.clear();
 }
 
+// The accumulator is a DOUBLE, and that is the whole of this function's
+// arithmetic story. It takes one add per unique nonbonded pair: on the all-atom
+// 70S at a 16 A Coulomb cutoff that is 65 million adds into a single running
+// total that reaches 1.8e5 kJ/mol, where a float's ulp is already 0.016 -- and
+// the half-pair terms being added are about 0.2. Measured against the exact
+// float64 sum of the same pair list (cKDTree, sprung pairs excluded) on
+// 080's relaxed 70S: the float version landed 8472.66 kJ/mol -- 2.26% -- from
+// the truth, while the device, which reduces per particle on the way out, was
+// 0.068% from it. The same comparison on the steric term of the same structure
+// gave 6.36% against the device's 0.83%. It is the cutoff that decides, not the
+// structure: at 8 A, where each particle sees 142 neighbours instead of 935,
+// both backends were inside 0.1%.
+//
+// A double rather than Kahan: 65 million adds with an ulp of 2.9e-11 leave a
+// worst case of 2e-3 kJ/mol, four orders below anything this reports, and the
+// loop is bound by the scattered write to contribution.target, not by its one
+// add. Compensated summation would buy nothing and cost four flops a pair.
+//
+// NO FORCE MOVES. The force half of each contribution is still accumulated per
+// particle in float, as it always was: a particle's force is the sum of its own
+// ~900 neighbours, not of 65 million terms, and widening it would shift every
+// trajectory the 45 validated example modes were measured against.
 void SpringNetwork::_applyNonbondedPairScratch(
-    const std::vector<std::vector<spn::DeferredNonbondedContribution>> & scratch, float & energy)
+    const std::vector<std::vector<spn::DeferredNonbondedContribution>> & scratch, double & energy)
 {
     for (const auto & bucket : scratch)
     {

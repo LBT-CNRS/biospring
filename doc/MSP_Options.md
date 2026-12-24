@@ -438,10 +438,25 @@ The choice now lives in `forcefield/shared/electrostatic_shared.h`, which both b
 `SpringNetworkOpenCL.ADistanceDependentDielectricReachesTheDevice` holds the two to each other.
 
   Measured against the sum in double precision on the 70S (279 676 particles, 1.3e8 pairs, scale14
-off, dielectric 4.0): at a 8 A cutoff the CPU lands 0.015 % off and the device 0.059 %; at 16 A the
-device holds **0.068 %** while the CPU reaches **2.26 %**. That residual is the CPU's single-precision
-accumulation over the 935 neighbours each particle then has -- the same effect already measured on
-the steric term -- and not a disagreement about the law.
+off, dielectric 4.0, 16 A cutoff): both backends now hold **0.069 %** and agree with each other to
+0.57 kJ.mol-1 out of -364 217. They did not. The CPU used to reach **2.26 %** there -- 8 472.66
+kJ.mol-1 -- against the device's 0.068 %, and its steric energy was -52 574.25 kJ.mol-1 where the
+device read -55 677.45, a gap of 3 101.62 that is now 0.02.
+
+  That was never a disagreement about the law, nor the per-particle sum over the 935 neighbours each
+particle has at that cutoff: it was the ONE running float total that takes an add per unique pair,
+65 million of them into 1.8e5 kJ.mol-1, where a float's ulp is already 0.016 and the terms being
+added are about 0.2. Every non-bonded total -- and the spring, torsion, hydrogen bond and kinetic
+ones with them -- now accumulates in a double on both backends, rounded once into the reported
+float at the end of the step. No force moved: a particle's force is the sum of its own ~900
+neighbours, not of 65 million terms. See `SpringNetwork::_applyNonbondedPairScratch` and
+`TestElectrostaticEnergySum.a_million_pairs_sum_to_their_double_precision_total`, which fails by a
+factor of 10 if the accumulator goes back to float.
+
+  What is left -- 0.069 % here, 0.26 % under a constant dielectric -- barely moved when the
+accumulation widened (the device's own residual went from 247 to 251 kJ.mol-1), so it is not
+summation. It is a difference between the engine's pair set and the reference script's, and it is
+still unexplained.
 ---
 * **scale14.enable = 0** *(boolean)* Applies AMBER's 1-4 scale factors -- `scnb` on the
 Lennard-Jones, `scee` on the Coulomb -- to the pairs three covalent bonds apart.

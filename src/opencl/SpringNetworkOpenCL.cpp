@@ -2930,6 +2930,15 @@ void SpringNetworkOpenCL::_computeEnergiesFromDeviceState()
 	if (!_measuringthisstep)
 		return;   // nothing will read them; see idleRun
 
+	// Every host sum below accumulates in a double, for the reason
+	// SpringNetwork::_applyNonbondedPairScratch states at length: these are
+	// _nbparticlesocl adds -- 279 676 of them on the all-atom 70S -- into one
+	// running total of order 1e5 kJ/mol, and a float's ulp there is already a
+	// hundredth. The device's own reduction is per particle and hierarchical,
+	// which is why a GPU run was 0.068% from the exact float64 Coulomb where the
+	// CPU was 2.26% from it; this last pass on the host was the only flat float
+	// sum left in a GPU run's energies, and widening it is free.
+	//
 	// Summed here rather than reduced on the device: 2811 floats is a fraction
 	// of the transfer that brought them, so a reduction kernel would save
 	// nothing worth a second launch.
@@ -2940,16 +2949,20 @@ void SpringNetworkOpenCL::_computeEnergiesFromDeviceState()
 		_err = _queue.enqueueReadBuffer(_springEnergyBuffer, CL_TRUE, 0,
 		                                sizeof(float) * _nbparticlesocl, _springenergyper);
 		checkErr("enqueueReadBuffer(spring energy)");
+		double total = 0.0;
 		for (unsigned i = 0; i < _nbparticlesocl; ++i)
-			_energies.spring += _springenergyper[i];
+			total += _springenergyper[i];
+		_energies.spring += static_cast<float>(total);
 		}
 	if (isSpringEnabled() && _nbtorsionsocl > 0)
 		{
 		_err = _queue.enqueueReadBuffer(_torsionEnergyBuffer, CL_TRUE, 0,
 		                                sizeof(float) * _nbparticlesocl, _torsionenergyper);
 		checkErr("enqueueReadBuffer(torsion energy)");
+		double total = 0.0;
 		for (unsigned i = 0; i < _nbparticlesocl; ++i)
-			_energies.dihedral += _torsionenergyper[i];
+			total += _torsionenergyper[i];
+		_energies.dihedral += static_cast<float>(total);
 		}
 
 	// Summed on the host like the spring energy above, and for the same
@@ -2960,8 +2973,10 @@ void SpringNetworkOpenCL::_computeEnergiesFromDeviceState()
 		_err = _queue.enqueueReadBuffer(_hbond.energybuffer, CL_TRUE, 0,
 		                                sizeof(float) * _nbparticlesocl, _hbondenergyper);
 		checkErr("enqueueReadBuffer(hydrogen bond energy)");
+		double total = 0.0;
 		for (unsigned i = 0; i < _nbparticlesocl; ++i)
-			_energies.hbond += _hbondenergyper[i];
+			total += _hbondenergyper[i];
+		_energies.hbond += static_cast<float>(total);
 		}
 
 	// The three PAIRWISE terms. Their kernels now write a per-particle energy
@@ -2988,10 +3003,10 @@ void SpringNetworkOpenCL::_computeEnergiesFromDeviceState()
 			_err = _queue.enqueueReadBuffer(*t.buffer, CL_TRUE, 0,
 			                                sizeof(float) * _nbparticlesocl, per.data());
 			checkErr(t.what);
-			float total = 0.0f;
+			double total = 0.0;
 			for (unsigned i = 0; i < _nbparticlesocl; ++i)
 				total += per[i];
-			*t.into = total;
+			*t.into = static_cast<float>(total);
 			}
 
 		// The FIELD's energy goes into the same total as Coulomb's, because that
@@ -3012,16 +3027,20 @@ void SpringNetworkOpenCL::_computeEnergiesFromDeviceState()
 			_err = _queue.enqueueReadBuffer(_probeStericEnergyBuffer, CL_TRUE, 0,
 			                                sizeof(float) * _nbparticlesocl, per.data());
 			checkErr("probe steric energy");
+			double total = 0.0;
 			for (unsigned i = 0; i < _nbparticlesocl; ++i)
-				_energies.steric += per[i];
+				total += per[i];
+			_energies.steric += static_cast<float>(total);
 			}
 		if (isProbeEnabled() && isProbeElectrostaticEnabled() && _probeElectrostaticEnergyBuffer() != NULL)
 			{
 			_err = _queue.enqueueReadBuffer(_probeElectrostaticEnergyBuffer, CL_TRUE, 0,
 			                                sizeof(float) * _nbparticlesocl, per.data());
 			checkErr("probe electrostatic energy");
+			double total = 0.0;
 			for (unsigned i = 0; i < _nbparticlesocl; ++i)
-				_energies.electrostatic += per[i];
+				total += per[i];
+			_energies.electrostatic += static_cast<float>(total);
 			}
 
 		// is where the CPU puts it: Particle::addElectrostaticFieldForce credits
@@ -3032,12 +3051,14 @@ void SpringNetworkOpenCL::_computeEnergiesFromDeviceState()
 			_err = _queue.enqueueReadBuffer(_fieldEnergyBuffer, CL_TRUE, 0,
 			                                sizeof(float) * _nbparticlesocl, per.data());
 			checkErr("electrostatic field energy");
+			double total = 0.0;
 			for (unsigned i = 0; i < _nbparticlesocl; ++i)
-				_energies.electrostatic += per[i];
+				total += per[i];
+			_energies.electrostatic += static_cast<float>(total);
 			}
 	}
 
-	float kinetic = 0.0f;
+	double kinetic = 0.0;
 	for (size_t i = 0; i < _dynamicparticules.size(); ++i)
 		{
 		const Particle & p = getParticle(_dynamicparticules[i]);
@@ -3045,7 +3066,7 @@ void SpringNetworkOpenCL::_computeEnergiesFromDeviceState()
 		kinetic += 0.5f * p.getMass() * v * v *
 		           biospring::forcefield::GLOBAL_KINETIC_ENERGY_CONVERT;
 		}
-	_energies.kinetic = kinetic;
+	_energies.kinetic = static_cast<float>(kinetic);
 	}
 
 
