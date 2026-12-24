@@ -91,20 +91,24 @@ class ForceField
     // below: no subclass in the tree overrides either, and the four that exist
     // override the STERIC pair instead. Every charged pair of every step was
     // paying an indirect call, and an uninlinable one, to reach a multiply.
+    // The distance-dependent dielectric is handed DOWN rather than applied here.
+    // It used to live in these two bodies -- the substitution in one, the factor
+    // of two in the other -- and the device, which reaches the shared law
+    // straight from the kernel and never passes through here, therefore ran a
+    // constant dielectric whatever the .msp asked for. Measured on
+    // 080/run_screened, the only shipped file that sets the key: 143 700 kJ/mol
+    // of electrostatic energy out of 376 672, 38%, at the first step, in
+    // silence. The choice now lives in shared/electrostatic_shared.h, which both
+    // backends compile.
     float computeElectrostaticEnergy(float charge1, float charge2, float distance) const
     {
-        const float eps = _distancedependentdielectric ? _dielectric * distance : _dielectric;
-        return _coulombscale * electrostatic_energy(charge1, charge2, distance, eps);
+        return _coulombscale * electrostatic_energy(charge1, charge2, distance, _dielectric,
+                                                    _distancedependentdielectric);
     }
     float computeElectrostaticForceModule(float charge1, float charge2, float distance) const
     {
-        if (!_distancedependentdielectric)
-            return _coulombscale * electrostatic_force_module(charge1, charge2, distance, _dielectric);
-        // epsilon(r) = e0*r makes the energy go as 1/r^2, so -dE/dr is TWICE what
-        // substituting e0*r into the 1/r^2 force expression gives. See
-        // ForceField::isDistanceDependentDielectric.
-        return 2.0f * _coulombscale *
-               electrostatic_force_module(charge1, charge2, distance, _dielectric * distance);
+        return _coulombscale * electrostatic_force_module(charge1, charge2, distance, _dielectric,
+                                                          _distancedependentdielectric);
     }
 
     virtual float computeStericEnergy(float radius1, float radius2, float epsilon1, float epsilon2,

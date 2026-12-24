@@ -324,6 +324,11 @@ __kernel void probe(const __global float4 * positions,
                     const int mode, const int radiusrule,
                     const float proberadius, const float probeepsilon,
                     const float probecharge, const float dielectric,
+                    // epsilon(r) = dielectric * r rather than a constant. The
+                    // branch is uniform over the whole grid, like the steric
+                    // kernel's `mode`, so it costs nothing a separate build
+                    // would save.
+                    const int coulombdistancedependent,
                     const float linearstiffness, const float stericmindistance,
                     const float coulombmindistance, const float fourpi,
                     const float stericconvert, const float coulombconvert,
@@ -381,12 +386,12 @@ __kernel void probe(const __global float4 * positions,
 	if (coulombenabled)
 		{
 		const float module = biospring_electrostatic_force_module(
-		    probecharge, charges[tid], dist, dielectric, coulombmindistance, fourpi,
-		    coulombconvert);
+		    probecharge, charges[tid], dist, dielectric, coulombdistancedependent,
+		    coulombmindistance, fourpi, coulombconvert);
 		f += (axis.xyz / dist) * (coulombscale * module);
 		probecoulombenergy[tid] = coulombscale * biospring_electrostatic_energy(
-		    probecharge, charges[tid], dist, dielectric, coulombmindistance,
-		    coulombenergyconvert);
+		    probecharge, charges[tid], dist, dielectric, coulombdistancedependent,
+		    coulombmindistance, coulombenergyconvert);
 		}
 
 	forces[tid].xyz += f;
@@ -614,7 +619,18 @@ __kernel void electrostatic(const __global float4 * positions,
                             const __global int * onefouroffsets,
                             const __global uint * onefourspan,
                             const float scale14,
-                            const float cutoff, const float dielectric, const float mindistance,
+                            const float cutoff, const float dielectric,
+                            // epsilon(r) = dielectric * r rather than a
+                            // constant (Warshel & Levitt 1976), which the .msp
+                            // asks for with coulomb.distancedependent. It
+                            // reaches the law as an argument because the device
+                            // does not pass through ForceField, where the CPU
+                            // used to apply it -- and so ran a constant
+                            // dielectric whatever the file said. The branch is
+                            // uniform over the grid: see the steric kernel's
+                            // `mode` for why that is free.
+                            const int distancedependent,
+                            const float mindistance,
                             const float fourpi, const float convert,
                             // GLOBAL_ELECTROSTATIC_ENERGY_CONVERT, the 1389.35
                             // that carries every unit of the energy at once.
@@ -675,9 +691,10 @@ __kernel void electrostatic(const __global float4 * positions,
 		const float dist = sqrt(distsq);
 		const float s14 = biospring_scale14_factor(onefour, onefouroffsets, onefourspan, tid, p, scale14);
 		const float module = biospring_electrostatic_force_module(
-		    charges[p], q, dist, dielectric, mindistance, fourpi, convert);
+		    charges[p], q, dist, dielectric, distancedependent, mindistance, fourpi, convert);
 		sum += (axis / dist) * (coulombscale * s14 * module);
-		const float pair = s14 * biospring_electrostatic_energy(charges[p], q, dist, dielectric, mindistance,
+		const float pair = s14 * biospring_electrostatic_energy(charges[p], q, dist, dielectric,
+		                                               distancedependent, mindistance,
 		                                               energyconvert);
 		esum += (targets == 0 || targets[p] != 0) ? 0.5f * pair : pair;
 	)

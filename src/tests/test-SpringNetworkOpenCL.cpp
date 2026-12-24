@@ -571,10 +571,10 @@ TEST(SpringNetworkOpenCL, TooBigABoxWidensTheCellsAndStaysExact)
 namespace
 {
 void buildChargedCloud(spn::SpringNetwork & network, configuration::Configuration & config, unsigned n,
-                       double skin = 0.0, float charge = 0.4f);
+                       double skin = 0.0, float charge = 0.4f, bool distancedependent = false);
 
 void buildChargedCloud(spn::SpringNetwork & network, configuration::Configuration & config, unsigned n, double skin,
-                       float charge)
+                       float charge, bool distancedependent)
 {
     unsigned state = 99u;
     const auto next = [&state]() {
@@ -622,6 +622,7 @@ void buildChargedCloud(spn::SpringNetwork & network, configuration::Configuratio
     config.electrostatic.enable = true;
     config.electrostatic.scale = 1.0;
     config.electrostatic.cutoff = 12.0;
+    config.electrostatic.distancedependent = distancedependent;
     config.sim.neighborskin = skin;
 
     network.setup(config);
@@ -832,6 +833,63 @@ TEST(SpringNetworkOpenCL, CoulombMatchesTheCPU)
     // over 200 steps, tight enough that a missing exclusion or a sign error
     // cannot hide.
     EXPECT_LT(worst, 0.05f) << "the GPU's Coulomb ended up " << worst << " A from the CPU's";
+}
+
+
+// The same cloud under a DISTANCE-DEPENDENT dielectric, epsilon(r) = e0 * r.
+//
+// This is the regression that the per-term energy comparison of 2026-12-24
+// found: coulomb.distancedependent appeared nowhere in src/opencl/, so the
+// device read the key, set its dielectric from the same .msp, and applied it as
+// a constant. On 080/run_screened -- the one shipped file that sets it, and the
+// one that most wants the device -- that was 143 700 kJ/mol of electrostatic
+// energy out of 376 672 at the first step, 38%, with nothing said: the key was
+// not in _warnAboutTermsTheDeviceIgnores either. And it is the worst case
+// possible, because a dielectric meant as a SLOPE (4.0) only makes sense
+// multiplied by r.
+//
+// Agreeing with the CPU is half the claim. The other half is the third run
+// below, under a constant dielectric: a device that ignores the key answers
+// THAT, and would still match a CPU asked for a constant. Without it this test
+// would have passed against the broken kernel.
+TEST(SpringNetworkOpenCL, ADistanceDependentDielectricReachesTheDevice)
+{
+    if (!hasOpenCLDevice())
+        GTEST_SKIP() << "no OpenCL device available on this machine";
+
+    const unsigned N = 300;
+
+    spn::SpringNetwork cpu;
+    configuration::Configuration cpuconfig;
+    buildChargedCloud(cpu, cpuconfig, N, 0.0, 0.4f, /*distancedependent=*/true);
+    cpu.run();
+
+    SpringNetworkOpenCL gpu;
+    configuration::Configuration gpuconfig;
+    buildChargedCloud(gpu, gpuconfig, N, 0.0, 0.4f, /*distancedependent=*/true);
+    gpu.run();
+
+    SpringNetworkOpenCL constant;
+    configuration::Configuration constantconfig;
+    buildChargedCloud(constant, constantconfig, N, 0.0, 0.4f, /*distancedependent=*/false);
+    constant.run();
+
+    // No pair may have collapsed, or what follows measures a singularity rather
+    // than a force law.
+    EXPECT_GT(closestPair(cpu), 1.0f) << "a pair collapsed on the CPU; this test is no longer about the law";
+    EXPECT_GT(closestPair(gpu), 1.0f) << "a pair collapsed on the GPU; this test is no longer about the law";
+
+    float worst = 0.0f;
+    float apart = 0.0f;
+    for (unsigned i = 0; i < N; ++i)
+    {
+        worst = std::max(worst, (cpu.getParticle(i).getPosition() - gpu.getParticle(i).getPosition()).norm());
+        apart = std::max(apart, (constant.getParticle(i).getPosition() - gpu.getParticle(i).getPosition()).norm());
+    }
+
+    EXPECT_GT(apart, 1.0f) << "the device's two dielectrics gave the same cloud to within " << apart
+                           << " A: it is ignoring coulomb.distancedependent";
+    EXPECT_LT(worst, 0.05f) << "the GPU's screened Coulomb ended up " << worst << " A from the CPU's";
 }
 
 

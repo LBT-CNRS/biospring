@@ -428,6 +428,20 @@ at a constant 78.
 
   Off by default: it changes every electrostatic energy in the model, so it is a modelling choice
 and not a correction.
+
+  **Honoured on both backends.** It used to be applied in `ForceField::computeElectrostaticEnergy`,
+which the device never calls -- so `--opencl` read the key, took its dielectric from the same file,
+and applied it as a CONSTANT. On `080/run_screened.msp`, the one shipped file that sets it, that was
+143 700 kJ.mol-1 of electrostatic energy out of 376 672 at the first step, in silence; and it is the
+worst case possible, since a dielectric meant as a slope (4.0) only means anything multiplied by r.
+The choice now lives in `forcefield/shared/electrostatic_shared.h`, which both backends compile, and
+`SpringNetworkOpenCL.ADistanceDependentDielectricReachesTheDevice` holds the two to each other.
+
+  Measured against the sum in double precision on the 70S (279 676 particles, 1.3e8 pairs, scale14
+off, dielectric 4.0): at a 8 A cutoff the CPU lands 0.015 % off and the device 0.059 %; at 16 A the
+device holds **0.068 %** while the CPU reaches **2.26 %**. That residual is the CPU's single-precision
+accumulation over the 935 neighbours each particle then has -- the same effect already measured on
+the steric term -- and not a disagreement about the law.
 ---
 * **scale14.enable = 0** *(boolean)* Applies AMBER's 1-4 scale factors -- `scnb` on the
 Lennard-Jones, `scee` on the Coulomb -- to the pairs three covalent bonds apart.

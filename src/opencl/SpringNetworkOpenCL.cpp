@@ -1016,6 +1016,7 @@ void SpringNetworkOpenCL::idleRun()
         _kernelelectrostatic.setArg(a++, getScale14Coulomb());
         _kernelelectrostatic.setArg(a++, getElectrostaticCutoff());
         _kernelelectrostatic.setArg(a++, getForceField()->getDielectric());
+        _kernelelectrostatic.setArg(a++, getForceField()->isDistanceDependentDielectric() ? 1 : 0);
         _kernelelectrostatic.setArg(a++, static_cast<float>(
             biospring::forcefield::MINIMAL_DISTANCE_ELECTROSTATIC_CUTOFF));
         _kernelelectrostatic.setArg(a++, static_cast<float>(4.0 * biospring::forcefield::PI));
@@ -1226,6 +1227,7 @@ void SpringNetworkOpenCL::idleRun()
         _kernelprobe.setArg(a++, _probeparticule.getEpsilon());
         _kernelprobe.setArg(a++, _probeparticule.getCharge());
         _kernelprobe.setArg(a++, getForceField()->getDielectric());
+        _kernelprobe.setArg(a++, getForceField()->isDistanceDependentDielectric() ? 1 : 0);
         _kernelprobe.setArg(a++, static_cast<float>(
             biospring::forcefield::STERIC_LINEAR_STIFFNESS));
         _kernelprobe.setArg(a++, static_cast<float>(
